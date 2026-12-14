@@ -1,0 +1,164 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import twilio from 'twilio';
+import { WebSocket } from 'ws';
+import { createLyLyServer } from '../src/server.js';
+import { createSession } from '../src/session.js';
+import { createGemini, decodeGeminiSse } from '../src/gemini.js';
+
+const origin = 'https://lyly.example.com';
+const authToken = 'test-only-auth-token';
+const setup = { type: 'setup', callSid: 'CA123' };
+const prompt = (voicePrompt) => ({ type: 'prompt', last: true, voicePrompt });
+const encode = new TextEncoder();
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('parses split SSE with UTF-8 and ignores thought parts', async () => {
+  const data = encode.encode('data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"private"},{"text":"Mèo Ly Ly"}]}}]}\r\n\r\n');
+  const split = data.indexOf(0xc3) + 1;
+  const source = new ReadableStream({ start(c) {
+    c.enqueue(data.slice(0, split));
+    c.enqueue(data.slice(split));
+    c.close();
+  } });
+  const out = [];
+  for await (const token of decodeGeminiSse(source)) out.push(token);
+  assert.deepEqual(out, ['Mèo Ly Ly']);
+});
+
+test('interrupt cancels a stale response before processing the new choice', async () => {
+  const output = [];
+  let unblock, signal, seen;
+  const gate = new Promise(resolve => { unblock = resolve; });
+  const s = createSession({ send: m => output.push(m), async *respond(history, sig) {
+    if (history.at(-1).text === 'mở cửa') {
+      signal = sig;
+      yield 'Đằng sau ';
+      yield 'cánh cửa';
+      await gate;
+      yield ' cũ';
+    } else {
+      seen = history;
+      yield 'Vậy mình đi tìm bánh nhé.';
+    }
+  } });
+  await s.onMessage(setup);
+  await s.onMessage({ ...prompt('mở'), last: false });
+  const old = s.onMessage(prompt('mở cửa'));
+  await tick();
+  assert.equal(output[0].token, 'Đằng sau ');
+  await s.onMessage({ type: 'interrupt', utteranceUntilInterrupt: 'Đằng sau' });
+  assert.ok(signal.aborted);
+  await s.onMessage(prompt('đi tìm bánh'));
+  unblock();
+  await old;
+  assert.deepEqual(seen, [{ role: 'user', text: 'đi tìm bánh' }]);
+  assert.deepEqual(output.map(m => [m.token, m.last]), [
+    ['Đằng sau ', false], ['Vậy mình đi tìm bánh nhé.', true],
+  ]);
+});
+
+test('provides a spoken fallback, bounds turns and does not share calls', async () => {
+  const output = [], next = [];
+  const args = { maxTurns: 1, async *respond(history) {
+    assert.equal(history.length, 1);
+    if (history[0].text === 'rỗng') throw new Error('hidden backend detail');
+    yield 'Chào từ cuộc gọi khác';
+  } };
+  const a = createSession({ ...args, send: m => output.push(m) });
+  const b = createSession({ ...args, send: m => next.push(m) });
+  await a.onMessage(prompt('before setup'));
+  await a.onMessage(setup);
+  await a.onMessage(prompt('rỗng'));
+  await a.onMessage(prompt('thử lại'));
+  assert.match(output[0].token, /thử nói lại/);
+  assert.deepEqual(output[1], { type: 'end' });
+  await b.onMessage(setup);
+  await b.onMessage(prompt('bắt đầu'));
+  assert.equal(next[0].token, 'Chào từ cuộc gọi khác');
+});
+
+test('preserves only the heard part of a previous response on interrupt', async () => {
+  const contexts = [];
+  const s = createSession({ send() {}, async *respond(history) {
+    contexts.push(history.map(x => ({ ...x })));
+    yield 'Mình tìm bánh rồi gặp chú rồng.';
+  } });
+  await s.onMessage(setup);
+  await s.onMessage(prompt('tìm bánh'));
+  await s.onMessage({ type: 'interrupt', utteranceUntilInterrupt: 'Mình tìm bánh' });
+  await s.onMessage(prompt('không gặp rồng'));
+  assert.equal(contexts[1].find(m => m.role === 'model').text, 'Mình tìm bánh');
+});
+
+test('HTTP to WebSocket: verifies both signatures and completes a spoken turn', { timeout: 5000 }, async (t) => {
+  const { server, sockets } = createLyLyServer({
+    origin, authToken, maxCalls: 1, maxTurns: 2, callMs: 30_000,
+  }, async function* () { yield 'Ly Ly tìm thấy chiếc bánh.'; });
+  server.listen(0, '127.0.0.1');
+  t.after(async () => {
+    for (const ws of sockets.clients) ws.terminate();
+    sockets.close();
+    await new Promise(resolve => server.close(resolve));
+  });
+  await once(server, 'listening');
+  const local = 'http://127.0.0.1:' + server.address().port;
+  const params = { CallSid: 'CA123', From: '+15555550101' };
+  const webhook = '/twilio/voice';
+  const relay = '/twilio/relay';
+  const body = new URLSearchParams(params);
+  const signed = twilio.getExpectedTwilioSignature(authToken, origin + webhook, params);
+  assert.equal((await fetch(local + webhook, { method: 'POST', body, headers: {
+    'x-twilio-signature': signed,
+  } })).status, 200);
+  const response = await fetch(local + webhook, { method: 'POST', body, headers: {
+    'x-twilio-signature': signed,
+  } });
+  assert.match(await response.text(), /<ConversationRelay[^>]+language="vi-VN"/);
+  assert.equal((await fetch(local + webhook, { method: 'POST', body })).status, 403);
+  const socketUrl = local.replace(/^http:/, 'ws:') + relay;
+  async function rejected(headers, status) {
+    const ws = new WebSocket(socketUrl, { headers });
+    const code = await new Promise(resolve => ws.once('unexpected-response', (request, res) => {
+      res.resume();
+      request.destroy();
+      resolve(res.statusCode);
+    }));
+    ws.on('error', () => {});
+    assert.equal(code, status);
+  }
+  await rejected({}, 403);
+  const sig = twilio.getExpectedTwilioSignature(authToken, 'wss://lyly.example.com' + relay, {});
+  const headers = { 'x-twilio-signature': sig };
+  const ws = new WebSocket(socketUrl, { headers });
+  await once(ws, 'open');
+  await rejected(headers, 503);
+  const result = once(ws, 'message');
+  ws.send(JSON.stringify(setup));
+  ws.send(JSON.stringify(prompt('tìm bánh')));
+  assert.deepEqual(JSON.parse((await result)[0]), {
+    type: 'text', token: 'Ly Ly tìm thấy chiếc bánh.', last: true, interruptible: true,
+  });
+  ws.close();
+  await once(ws, 'close');
+});
+
+test('uses the streaming Gemini endpoint and keeps API key out of the URL', async () => {
+  const abort = new AbortController();
+  let request;
+  const generate = createGemini({
+    apiKey: 'fake-api-key', model: 'gemini-3.5-flash-lite',
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return new Response('data: {"candidates":[{"content":{"parts":[{"text":"Chào anh chị."}]}}]}\n\n');
+    },
+  });
+  const spoken = await Array.fromAsync(generate([{ role: 'user', text: 'chào' }], abort.signal));
+  assert.deepEqual(spoken, ['Chào anh chị.']);
+  assert.match(request.url, /streamGenerateContent\?alt=sse$/);
+  assert.ok(!request.url.includes('fake-api-key'));
+  assert.equal(request.options.headers['x-goog-api-key'], 'fake-api-key');
+  assert.equal(request.options.signal, abort.signal);
+  assert.equal(JSON.parse(request.options.body).contents[0].parts[0].text, 'chào');
+});

@@ -1,0 +1,132 @@
+import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
+import twilio from 'twilio';
+import { WebSocket, WebSocketServer } from 'ws';
+import { createGemini } from './gemini.js';
+import { createSession } from './session.js';
+
+const WEBHOOK = '/twilio/voice';
+const RELAY = '/twilio/relay';
+const GREETING = 'Em là Ly Ly, cô mèo kể chuyện. Mình mở cánh cửa phép thuật hay theo dấu mùi bánh mới nướng?';
+
+function integer(value, fallback, min, max) {
+  const parsed = Number(value ?? fallback);
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) throw new Error('invalid numeric configuration');
+  return parsed;
+}
+
+export function settings(env) {
+  const url = new URL(env.PUBLIC_BASE_URL);
+  if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash ||
+      url.username || url.password) throw new Error('PUBLIC_BASE_URL must be an HTTPS origin');
+  if (!env.TWILIO_AUTH_TOKEN || !env.GEMINI_API_KEY) throw new Error('missing server credentials');
+  return {
+    origin: url.origin, authToken: env.TWILIO_AUTH_TOKEN,
+    apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite',
+    port: integer(env.PORT, 3000, 1, 65535),
+    maxCalls: integer(env.MAX_CONCURRENT_CALLS, 3, 1, 30),
+    callMs: integer(env.MAX_CALL_SECONDS, 180, 30, 600) * 1000,
+    maxTurns: integer(env.MAX_TURNS, 18, 1, 60),
+  };
+}
+
+export function createLyLyServer(config, respond = createGemini(config)) {
+  const wsUrl = config.origin.replace(/^https:/, 'wss:') + RELAY;
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
+  function valid(signature, url, params = {}) {
+    return typeof signature === 'string' && signature.length <= 128 &&
+      twilio.validateRequest(config.authToken, signature, url, params);
+  }
+  function respondHTTP(res, status, type, body) {
+    res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+    res.end(body);
+  }
+  const plain = (res, status, body) => respondHTTP(res, status, 'text/plain; charset=utf-8', body);
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/healthz') return plain(res, 200, 'ok');
+    if (req.method !== 'POST' || req.url !== WEBHOOK) return plain(res, 404, 'not found');
+    if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+      return plain(res, 415, 'unsupported content type');
+    }
+    try {
+      const body = [];
+      let size = 0;
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        size += chunk.length;
+        if (size > 16_384) {
+          res.setHeader('Connection', 'close');
+          return plain(res, 413, 'request too large');
+        }
+        body.push(chunk);
+      }
+      const params = Object.create(null);
+      for (const [name, value] of new URLSearchParams(Buffer.concat(body).toString('utf8'))) {
+        if (!(name in params)) params[name] = value;
+        else if (Array.isArray(params[name])) params[name].push(value);
+        else params[name] = [params[name], value];
+      }
+      if (!valid(req.headers['x-twilio-signature'], config.origin + WEBHOOK, params)) {
+        return plain(res, 403, 'forbidden');
+      }
+      const xml = new twilio.twiml.VoiceResponse();
+      xml.connect().conversationRelay({
+        url: wsUrl, language: 'vi-VN', transcriptionProvider: 'Google', speechModel: 'latest_long',
+        ttsProvider: 'Google', voice: 'vi-VN-Standard-A', welcomeGreeting: GREETING,
+        welcomeGreetingInterruptible: 'speech', interruptible: 'speech',
+        reportInputDuringAgentSpeech: 'speech', speechTimeout: 'auto',
+      });
+      return respondHTTP(res, 200, 'text/xml; charset=utf-8', xml.toString());
+    } catch {
+      if (!res.headersSent && !res.destroyed) plain(res, 400, 'bad request');
+    }
+  });
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 10_000;
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => {});
+    const sig = req.headers['x-twilio-signature'];
+    if (req.url !== RELAY || !(valid(sig, wsUrl) || valid(sig, wsUrl + '/'))) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (sockets.clients.size >= config.maxCalls) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit('connection', ws));
+  });
+  sockets.on('connection', (ws) => {
+    const session = createSession({ respond, maxTurns: config.maxTurns, send(message) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+    } });
+    const expire = setTimeout(() => session.expire(), config.callMs);
+    const cleanup = setTimeout(() => ws.terminate(), config.callMs + 3000);
+    expire.unref();
+    cleanup.unref();
+    ws.on('message', (raw, binary) => {
+      if (binary) return ws.close(1003, 'text required');
+      let message;
+      try { message = JSON.parse(raw.toString()); }
+      catch { return ws.close(1007, 'invalid JSON'); }
+      void session.onMessage(message).catch(() => ws.close(1011, 'session error'));
+    });
+    ws.on('error', () => ws.terminate());
+    ws.once('close', () => {
+      clearTimeout(expire);
+      clearTimeout(cleanup);
+      session.close();
+    });
+  });
+  return { server, sockets };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const config = settings(process.env);
+  const { server, sockets } = createLyLyServer(config);
+  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
+    for (const ws of sockets.clients) ws.terminate();
+    sockets.close();
+    server.close();
+  });
+  server.listen(config.port, '0.0.0.0', () => console.log('Ly Ly relay listening'));
+}

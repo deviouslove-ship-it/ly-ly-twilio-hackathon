@@ -1,0 +1,62 @@
+const SYSTEM = [
+  'Bạn là Ly Ly, một cô mèo kể chuyện trong căn bếp tưởng tượng.',
+  'Nói tiếng Việt tự nhiên, xưng em, không đoán tuổi hoặc giới tính của người gọi.',
+  'Mời người gọi chọn một chi tiết rồi kể tiếp theo lựa chọn đó, tối đa hai câu mỗi lượt.',
+  'Nếu họ ngắt lời hoặc đổi ý, bỏ hướng cũ và đáp ngay theo lựa chọn mới.',
+  'Chỉ kể chuyện hư cấu. Đừng xin tên thật, địa chỉ hay thông tin riêng.',
+  'Bạn không có lịch nhắc, trí nhớ gia đình hay quyền thực hiện tác vụ bên ngoài cuộc gọi.',
+  'Chỉ xuất lời thoại để đọc thành tiếng, không dùng markdown hay mô tả âm thanh.',
+].join(' ');
+
+export async function* decodeGeminiSse(body) {
+  if (!body) throw new Error('missing_stream');
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  const consume = (event) => {
+    const data = event.split(/\r?\n/).filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trimStart()).join('\n');
+    if (!data || data === '[DONE]') return [];
+    const frame = JSON.parse(data);
+    if (frame.error) throw new Error('gemini_stream_error');
+    return (frame.candidates?.[0]?.content?.parts ?? [])
+      .filter(p => !p?.thought && typeof p?.text === 'string').map(p => p.text);
+  };
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      if (buffer.length > 512_000) throw new Error('gemini_frame_too_large');
+      for (let match; (match = /\r?\n\r?\n/.exec(buffer));) {
+        const frame = buffer.slice(0, match.index);
+        buffer = buffer.slice(match.index + match[0].length);
+        yield* consume(frame);
+      }
+    }
+    if (buffer.trim()) yield* consume(buffer);
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+export function createGemini({ apiKey, model, fetchImpl = fetch }) {
+  if (!/^gemini-[a-z0-9.-]+$/.test(model)) throw new Error('invalid GEMINI_MODEL');
+  return async function* respond(history, signal) {
+    const response = await fetchImpl(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse',
+      { method: 'POST', signal, headers: {
+        'content-type': 'application/json', 'x-goog-api-key': apiKey,
+      }, body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents: history.map(({ role, text }) => ({ role, parts: [{ text }] })),
+        generationConfig: { temperature: 0.7, maxOutputTokens: 256 },
+      }) },
+    );
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error('gemini_http_' + response.status);
+    }
+    yield* decodeGeminiSse(response.body);
+  };
+}
