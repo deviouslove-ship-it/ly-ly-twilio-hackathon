@@ -218,5 +218,80 @@ test('uses the streaming Gemini endpoint and keeps API key out of the URL', asyn
   assert.ok(!request.url.includes('fake-api-key'));
   assert.equal(request.options.headers['x-goog-api-key'], 'fake-api-key');
   assert.equal(request.options.signal, abort.signal);
-  assert.equal(JSON.parse(request.options.body).contents[0].parts[0].text, 'chào');
+  const payload = JSON.parse(request.options.body);
+  assert.equal(payload.contents[0].parts[0].text, 'chào');
+  assert.match(payload.systemInstruction.parts[0].text, /cánh cửa phép thuật/);
+  assert.ok(payload.generationConfig.maxOutputTokens >= 512);
+});
+
+test('trims pasted env credentials and treats blank optional vars as defaults', () => {
+  const cfg = vercelSettings({
+    PUBLIC_BASE_URL: '  https://lyly.example.com  ',
+    TWILIO_AUTH_TOKEN: '  secret-token\n',
+    GEMINI_API_KEY: '  fake-key  ',
+    GEMINI_MODEL: '   ',
+    MAX_CALL_SECONDS: '',
+    MAX_CONCURRENT_CALLS: ' ',
+    MAX_TURNS: '',
+  });
+  assert.equal(cfg.origin, 'https://lyly.example.com');
+  assert.equal(cfg.authToken, 'secret-token');
+  assert.equal(cfg.apiKey, 'fake-key');
+  assert.equal(cfg.model, 'gemini-3.5-flash-lite');
+  assert.equal(cfg.callMs, 180_000);
+  assert.equal(cfg.maxCalls, 3);
+  assert.equal(cfg.maxTurns, 18);
+});
+
+test('handles natural Vietnamese farewells, strips markdown, and logs Twilio errors', async () => {
+  const output = [];
+  const errors = [];
+  const s = createSession({
+    send: m => output.push(m),
+    onError: (code, detail) => errors.push([code, detail]),
+    async *respond() {
+      yield '**Cánh cửa** kêu *kẽo kẹt* mở ra.';
+    },
+  });
+  await s.onMessage(setup);
+  await s.onMessage({ type: 'error', description: 'voice warning' });
+  assert.deepEqual(errors, [['twilio_relay_error', 'voice warning']]);
+  // Omitted last is accepted and markdown is stripped before TTS; story prompt with "tạm biệt" does not end call.
+  await s.onMessage({ type: 'prompt', voicePrompt: 'kể chuyện tạm biệt mùa hè' });
+  assert.deepEqual(output[0], {
+    type: 'text', token: 'Cánh cửa kêu kẽo kẹt mở ra.', last: true, interruptible: true,
+  });
+  await s.onMessage(prompt('Tạm biệt Ly Ly nhé'));
+  assert.deepEqual(output[1], { type: 'end' });
+});
+
+test('accepts signed Twilio webhook with query string and WebSocket upgrade with trailing slash',
+  { timeout: 5000 }, async (t) => {
+  const mockedModel = async function* () { yield 'Xin chào.'; };
+  const { server, sockets } = createVercelServer(fakeVercelEnv, mockedModel);
+  server.listen(0, '127.0.0.1');
+  t.after(async () => {
+    for (const ws of sockets.clients) ws.terminate();
+    sockets.close();
+    await new Promise(resolve => server.close(resolve));
+  });
+  await once(server, 'listening');
+  const local = 'http://127.0.0.1:' + server.address().port;
+  const params = { CallSid: 'CA999' };
+  const body = new URLSearchParams(params);
+  const webhookWithQuery = VERCEL_WEBHOOK + '?source=judge';
+  const signedHook = twilio.getExpectedTwilioSignature(authToken, origin + webhookWithQuery, params);
+  const hookRes = await fetch(local + webhookWithQuery, {
+    method: 'POST', body, headers: { 'x-twilio-signature': signedHook },
+  });
+  assert.equal(hookRes.status, 200);
+
+  const slashUrl = 'wss://lyly.example.com' + VERCEL_RELAY + '/';
+  const sigSlash = twilio.getExpectedTwilioSignature(authToken, slashUrl, {});
+  const ws = new WebSocket(local.replace(/^http:/, 'ws:') + VERCEL_RELAY + '/', {
+    headers: { 'x-twilio-signature': sigSlash },
+  });
+  await once(ws, 'open');
+  ws.close();
+  await once(ws, 'close');
 });

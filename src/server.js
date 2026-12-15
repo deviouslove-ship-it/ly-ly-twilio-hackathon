@@ -10,19 +10,24 @@ const RELAY = '/twilio/relay';
 const GREETING = 'Em là Ly Ly, cô mèo kể chuyện. Mình mở cánh cửa phép thuật hay theo dấu mùi bánh mới nướng?';
 
 function integer(value, fallback, min, max) {
-  const parsed = Number(value ?? fallback);
+  const raw = typeof value === 'string' ? value.trim() : value;
+  const parsed = Number(raw === undefined || raw === null || raw === '' ? fallback : raw);
   if (!Number.isInteger(parsed) || parsed < min || parsed > max) throw new Error('invalid numeric configuration');
   return parsed;
 }
 
 export function settings(env) {
-  const url = new URL(env.PUBLIC_BASE_URL);
+  const rawBase = typeof env.PUBLIC_BASE_URL === 'string' ? env.PUBLIC_BASE_URL.trim() : '';
+  const url = new URL(rawBase);
   if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash ||
       url.username || url.password) throw new Error('PUBLIC_BASE_URL must be an HTTPS origin');
-  if (!env.TWILIO_AUTH_TOKEN || !env.GEMINI_API_KEY) throw new Error('missing server credentials');
+  const authToken = typeof env.TWILIO_AUTH_TOKEN === 'string' ? env.TWILIO_AUTH_TOKEN.trim() : '';
+  const apiKey = typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
+  if (!authToken || !apiKey) throw new Error('missing server credentials');
+  const rawModel = typeof env.GEMINI_MODEL === 'string' ? env.GEMINI_MODEL.trim() : '';
   return {
-    origin: url.origin, authToken: env.TWILIO_AUTH_TOKEN,
-    apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite',
+    origin: url.origin, authToken,
+    apiKey, model: rawModel || 'gemini-3.5-flash-lite',
     port: integer(env.PORT, 3000, 1, 65535),
     maxCalls: integer(env.MAX_CONCURRENT_CALLS, 3, 1, 30),
     callMs: integer(env.MAX_CALL_SECONDS, 180, 30, 600) * 1000,
@@ -33,11 +38,19 @@ export function settings(env) {
 export function createLyLyServer(config, respond = createGemini(config)) {
   const webhookPath = config.webhookPath ?? WEBHOOK;
   const relayPath = config.relayPath ?? RELAY;
-  const wsUrl = config.origin.replace(/^https:/, 'wss:') + relayPath;
+  const wsOrigin = config.origin.replace(/^https:/, 'wss:');
+  const wsUrl = wsOrigin + relayPath;
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
   function valid(signature, url, params = {}) {
     return typeof signature === 'string' && signature.length <= 128 &&
       twilio.validateRequest(config.authToken, signature, url, params);
+  }
+  function parseReqUrl(rawUrl) {
+    try {
+      return new URL(rawUrl ?? '/', config.origin);
+    } catch {
+      return null;
+    }
   }
   function respondHTTP(res, status, type, body) {
     res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -45,8 +58,12 @@ export function createLyLyServer(config, respond = createGemini(config)) {
   }
   const plain = (res, status, body) => respondHTTP(res, status, 'text/plain; charset=utf-8', body);
   const server = createServer(async (req, res) => {
-    if (req.method === 'GET' && req.url === '/healthz') return plain(res, 200, 'ok');
-    if (req.method !== 'POST' || req.url !== webhookPath) return plain(res, 404, 'not found');
+    const parsedUrl = parseReqUrl(req.url);
+    const pathname = parsedUrl ? parsedUrl.pathname : '';
+    if (req.method === 'GET' && pathname === '/healthz') return plain(res, 200, 'ok');
+    if (req.method !== 'POST' || (pathname !== webhookPath && pathname !== webhookPath + '/')) {
+      return plain(res, 404, 'not found');
+    }
     if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
       return plain(res, 415, 'unsupported content type');
     }
@@ -67,7 +84,9 @@ export function createLyLyServer(config, respond = createGemini(config)) {
         else if (Array.isArray(params[name])) params[name].push(value);
         else params[name] = [params[name], value];
       }
-      if (!valid(req.headers['x-twilio-signature'], config.origin + webhookPath, params)) {
+      const exactWebhookUrl = config.origin + parsedUrl.pathname + parsedUrl.search;
+      const sig = req.headers['x-twilio-signature'];
+      if (!valid(sig, exactWebhookUrl, params) && !valid(sig, config.origin + webhookPath, params)) {
         return plain(res, 403, 'forbidden');
       }
       const xml = new twilio.twiml.VoiceResponse();
@@ -78,7 +97,8 @@ export function createLyLyServer(config, respond = createGemini(config)) {
         reportInputDuringAgentSpeech: 'speech', speechTimeout: 'auto',
       });
       return respondHTTP(res, 200, 'text/xml; charset=utf-8', xml.toString());
-    } catch {
+    } catch (err) {
+      console.error('[ly-ly-twilio] webhook error:', err instanceof Error ? err.message : 'bad_request');
       if (!res.headersSent && !res.destroyed) plain(res, 400, 'bad request');
     }
   });
@@ -86,8 +106,15 @@ export function createLyLyServer(config, respond = createGemini(config)) {
   server.headersTimeout = 10_000;
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {});
+    const parsedUrl = parseReqUrl(req.url);
+    const pathname = parsedUrl ? parsedUrl.pathname : '';
     const sig = req.headers['x-twilio-signature'];
-    if (req.url !== relayPath || !(valid(sig, wsUrl) || valid(sig, wsUrl + '/'))) {
+    const pathMatches = pathname === relayPath || pathname === relayPath + '/';
+    const exactWsUrl = parsedUrl ? wsOrigin + parsedUrl.pathname + parsedUrl.search : '';
+    const sigOk = pathMatches && (
+      valid(sig, exactWsUrl) || valid(sig, wsUrl) || valid(sig, wsUrl + '/')
+    );
+    if (!sigOk) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -99,10 +126,18 @@ export function createLyLyServer(config, respond = createGemini(config)) {
   });
   sockets.on('connection', (ws) => {
     const session = createSession({ respond, maxTurns: config.maxTurns, send(message) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+      if (ws.readyState === WebSocket.OPEN) {
+        try { ws.send(JSON.stringify(message)); } catch { ws.terminate(); }
+      }
     } });
+    const ping = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        try { ws.ping(); } catch { ws.terminate(); }
+      }
+    }, 25_000);
     const expire = setTimeout(() => session.expire(), config.callMs);
     const cleanup = setTimeout(() => ws.terminate(), config.callMs + 3000);
+    ping.unref();
     expire.unref();
     cleanup.unref();
     ws.on('message', (raw, binary) => {
@@ -110,10 +145,14 @@ export function createLyLyServer(config, respond = createGemini(config)) {
       let message;
       try { message = JSON.parse(raw.toString()); }
       catch { return ws.close(1007, 'invalid JSON'); }
-      void session.onMessage(message).catch(() => ws.close(1011, 'session error'));
+      void session.onMessage(message).catch((err) => {
+        console.error('[ly-ly-twilio] session error:', err instanceof Error ? err.message : 'unknown');
+        ws.close(1011, 'session error');
+      });
     });
     ws.on('error', () => ws.terminate());
     ws.once('close', () => {
+      clearInterval(ping);
       clearTimeout(expire);
       clearTimeout(cleanup);
       session.close();

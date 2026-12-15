@@ -1,5 +1,6 @@
 const SYSTEM = [
   'Bạn là Ly Ly, một cô mèo kể chuyện trong căn bếp tưởng tượng.',
+  'Mở đầu cuộc gọi em đã chào: "Em là Ly Ly, cô mèo kể chuyện. Mình mở cánh cửa phép thuật hay theo dấu mùi bánh mới nướng?". Nếu người gọi chọn "cái đầu tiên", "cái thứ hai", "cánh cửa" hay "bánh", hãy nối tiếp ngay từ lựa chọn đó.',
   'Nói tiếng Việt tự nhiên, xưng em, không đoán tuổi hoặc giới tính của người gọi.',
   'Mời người gọi chọn một chi tiết rồi kể tiếp theo lựa chọn đó, tối đa hai câu mỗi lượt.',
   'Nếu họ ngắt lời hoặc đổi ý, bỏ hướng cũ và đáp ngay theo lựa chọn mới.',
@@ -7,6 +8,17 @@ const SYSTEM = [
   'Bạn không có lịch nhắc, trí nhớ gia đình hay quyền thực hiện tác vụ bên ngoài cuộc gọi.',
   'Chỉ xuất lời thoại để đọc thành tiếng, không dùng markdown hay mô tả âm thanh.',
 ].join(' ');
+
+function safeErrorSnippet(raw, apiKey) {
+  let msg = String(raw ?? '');
+  try {
+    const parsed = JSON.parse(msg);
+    if (typeof parsed?.error?.message === 'string') msg = parsed.error.message;
+  } catch { /* raw text */ }
+  if (apiKey && apiKey.length >= 8) msg = msg.split(apiKey).join('[redacted]');
+  msg = msg.replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[redacted]').replace(/\s+/g, ' ').trim();
+  return msg.length > 160 ? msg.slice(0, 160) + '…' : msg;
+}
 
 export async function* decodeGeminiSse(body) {
   if (!body) throw new Error('missing_stream');
@@ -50,11 +62,12 @@ export function createGemini({ apiKey, model, fetchImpl = fetch }) {
       }, body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM }] },
         contents: history.map(({ role, text }) => ({ role, parts: [{ text }] })),
-        generationConfig: { temperature: 0.7, maxOutputTokens: 256 },
+        generationConfig: { temperature: 0.7, maxOutputTokens: 512 },
       }) },
     );
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
+      const raw = await response.text().catch(() => '');
+      console.error(`[ly-ly-twilio] gemini upstream status=${response.status} message=${safeErrorSnippet(raw, apiKey)}`);
       throw new Error('gemini_http_' + response.status);
     }
     yield* decodeGeminiSse(response.body);
