@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import twilio from 'twilio';
 import { WebSocket } from 'ws';
 import { createLyLyServer } from '../src/server.js';
+import { createVercelServer, VERCEL_WEBHOOK, VERCEL_RELAY, vercelHealth, vercelSettings } from '../src/vercel.js';
 import { createSession } from '../src/session.js';
 import { createGemini, decodeGeminiSse } from '../src/gemini.js';
 
@@ -92,10 +93,60 @@ test('preserves only the heard part of a previous response on interrupt', async 
   assert.equal(contexts[1].find(m => m.role === 'model').text, 'Mình tìm bánh');
 });
 
-test('HTTP to WebSocket: verifies both signatures and completes a spoken turn', { timeout: 5000 }, async (t) => {
-  const { server, sockets } = createLyLyServer({
-    origin, authToken, maxCalls: 1, maxTurns: 2, callMs: 30_000,
-  }, async function* () { yield 'Ly Ly tìm thấy chiếc bánh.'; });
+const fakeVercelEnv = {
+  PUBLIC_BASE_URL: origin,
+  TWILIO_AUTH_TOKEN: authToken,
+  GEMINI_API_KEY: 'test-only-key',
+  MAX_CONCURRENT_CALLS: '1',
+  MAX_CALL_SECONDS: '30',
+  MAX_TURNS: '2',
+};
+
+test('Vercel rejects missing credentials, bad origins and durations beyond its call cap', () => {
+  assert.equal(vercelHealth(fakeVercelEnv).ok, true);
+  assert.deepEqual(vercelHealth({ ...fakeVercelEnv, GEMINI_API_KEY: '' }), {
+    ok: false, service: 'ly-ly-twilio', error: 'configuration_incomplete',
+  });
+  assert.throws(() => vercelSettings({ ...fakeVercelEnv, PUBLIC_BASE_URL: origin + '/path' }));
+  assert.throws(() => vercelSettings({ ...fakeVercelEnv, MAX_CALL_SECONDS: '211' }));
+  assert.equal(vercelSettings({ ...fakeVercelEnv, MAX_CALL_SECONDS: '210' }).callMs, 210_000);
+});
+
+test('Vercel route modules export the HTTP servers without listening themselves', async (t) => {
+  const previous = {};
+  for (const [key, value] of Object.entries(fakeVercelEnv)) {
+    previous[key] = process.env[key];
+    process.env[key] = value;
+  }
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const voice = (await import('../api/twilio/voice.js')).default;
+  const relay = (await import('../api/twilio/relay.js')).default;
+  assert.equal(voice.listenerCount('request'), 1);
+  assert.equal(relay.listenerCount('upgrade'), 1);
+  assert.equal(voice.listening, false);
+  assert.equal(relay.listening, false);
+  const health = (await import('../api/healthz.js')).default;
+  function invoke(method) {
+    const res = { setHeader() {}, status(code) { this.code = code; return this; },
+      json(json) { this.payload = json; } };
+    health({ method }, res);
+    return [res.code, res.payload];
+  }
+  assert.deepEqual(invoke('GET'), [200, { ok: true, service: 'ly-ly-twilio' }]);
+  assert.deepEqual(invoke('POST'), [405, { ok: false }]);
+});
+
+for (const vercel of [false, true]) {
+test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatures and completes a spoken turn',
+    { timeout: 5000 }, async (t) => {
+  const mockedModel = async function* () { yield 'Ly Ly tìm thấy chiếc bánh.'; };
+  const { server, sockets } = vercel ? createVercelServer(fakeVercelEnv, mockedModel)
+    : createLyLyServer({ origin, authToken, maxCalls: 1, maxTurns: 2, callMs: 30_000 }, mockedModel);
   server.listen(0, '127.0.0.1');
   t.after(async () => {
     for (const ws of sockets.clients) ws.terminate();
@@ -105,8 +156,8 @@ test('HTTP to WebSocket: verifies both signatures and completes a spoken turn', 
   await once(server, 'listening');
   const local = 'http://127.0.0.1:' + server.address().port;
   const params = { CallSid: 'CA123', From: '+15555550101' };
-  const webhook = '/twilio/voice';
-  const relay = '/twilio/relay';
+  const webhook = vercel ? VERCEL_WEBHOOK : '/twilio/voice';
+  const relay = vercel ? VERCEL_RELAY : '/twilio/relay';
   const body = new URLSearchParams(params);
   const signed = twilio.getExpectedTwilioSignature(authToken, origin + webhook, params);
   assert.equal((await fetch(local + webhook, { method: 'POST', body, headers: {
@@ -115,7 +166,13 @@ test('HTTP to WebSocket: verifies both signatures and completes a spoken turn', 
   const response = await fetch(local + webhook, { method: 'POST', body, headers: {
     'x-twilio-signature': signed,
   } });
-  assert.match(await response.text(), /<ConversationRelay[^>]+language="vi-VN"/);
+  const twiml = await response.text();
+  assert.match(twiml, /<ConversationRelay[^>]+language="vi-VN"/);
+  assert.ok(twiml.includes('wss://lyly.example.com' + relay));
+  const wrongPath = twilio.getExpectedTwilioSignature(authToken, origin + '/wrong', params);
+  assert.equal((await fetch(local + webhook, { method: 'POST', body, headers: {
+    'x-twilio-signature': wrongPath,
+  } })).status, 403);
   assert.equal((await fetch(local + webhook, { method: 'POST', body })).status, 403);
   const socketUrl = local.replace(/^http:/, 'ws:') + relay;
   async function rejected(headers, status) {
@@ -143,6 +200,7 @@ test('HTTP to WebSocket: verifies both signatures and completes a spoken turn', 
   ws.close();
   await once(ws, 'close');
 });
+}
 
 test('uses the streaming Gemini endpoint and keeps API key out of the URL', async () => {
   const abort = new AbortController();

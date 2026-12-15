@@ -4,7 +4,11 @@ Ly Ly is a Vietnamese-speaking storyteller in an imaginary kitchen. Callers choo
 
 **Call path:** phone → Twilio Programmable Voice → Conversation Relay → this Node.js WebSocket server → Gemini text stream → Conversation Relay speech. Twilio handles Vietnamese speech recognition and playback. The relay validates Twilio signatures on both entry points and keeps only a short, bounded conversation in memory for each call. It does not store recordings or transcripts or connect to personal reminders, accounts or home memory. Twilio and Google still process the conversation; do not use sensitive information in the demo.
 
-## Run and deploy
+## Deploy on Vercel
+
+Use the [Vercel deployment and judge-call checklist](DEPLOY-VERCEL.md) for the contest project. The Vercel entrypoints use paths under `/api` and require no Docker deployment.
+
+## Run locally or deploy to another Node host
 
 1. Use Node.js 22+ or build the Dockerfile. Run `npm ci` and `npm test` in this directory.
 2. Copy `.env.example` to `.env` for local use. For deployment, set those variables in the hosting platform. Use a separate Gemini key for this demo and the auth token for the Twilio account or subaccount that hosts the number. Never commit credentials. Leave the default Gemini model unless you have verified the replacement supports streaming text.

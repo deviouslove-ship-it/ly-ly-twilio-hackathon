@@ -31,7 +31,9 @@ export function settings(env) {
 }
 
 export function createLyLyServer(config, respond = createGemini(config)) {
-  const wsUrl = config.origin.replace(/^https:/, 'wss:') + RELAY;
+  const webhookPath = config.webhookPath ?? WEBHOOK;
+  const relayPath = config.relayPath ?? RELAY;
+  const wsUrl = config.origin.replace(/^https:/, 'wss:') + relayPath;
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
   function valid(signature, url, params = {}) {
     return typeof signature === 'string' && signature.length <= 128 &&
@@ -44,7 +46,7 @@ export function createLyLyServer(config, respond = createGemini(config)) {
   const plain = (res, status, body) => respondHTTP(res, status, 'text/plain; charset=utf-8', body);
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') return plain(res, 200, 'ok');
-    if (req.method !== 'POST' || req.url !== WEBHOOK) return plain(res, 404, 'not found');
+    if (req.method !== 'POST' || req.url !== webhookPath) return plain(res, 404, 'not found');
     if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
       return plain(res, 415, 'unsupported content type');
     }
@@ -65,7 +67,7 @@ export function createLyLyServer(config, respond = createGemini(config)) {
         else if (Array.isArray(params[name])) params[name].push(value);
         else params[name] = [params[name], value];
       }
-      if (!valid(req.headers['x-twilio-signature'], config.origin + WEBHOOK, params)) {
+      if (!valid(req.headers['x-twilio-signature'], config.origin + webhookPath, params)) {
         return plain(res, 403, 'forbidden');
       }
       const xml = new twilio.twiml.VoiceResponse();
@@ -85,7 +87,7 @@ export function createLyLyServer(config, respond = createGemini(config)) {
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {});
     const sig = req.headers['x-twilio-signature'];
-    if (req.url !== RELAY || !(valid(sig, wsUrl) || valid(sig, wsUrl + '/'))) {
+    if (req.url !== relayPath || !(valid(sig, wsUrl) || valid(sig, wsUrl + '/'))) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
