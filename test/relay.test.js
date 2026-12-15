@@ -168,6 +168,12 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   } });
   const twiml = await response.text();
   assert.match(twiml, /<ConversationRelay[^>]+language="vi-VN"/);
+  assert.match(twiml, /voice="vi-VN-Wavenet-A"/);
+  assert.match(twiml, /echoPromptFiltering="true"/);
+  assert.match(twiml, /partialPrompts="false"/);
+  assert.match(twiml, /applicationReconnect="true"/);
+  assert.match(twiml, /hints="[^"]*cánh cửa phép thuật/);
+  assert.ok(!twiml.includes('reportInputDuringAgentSpeech="speech"'));
   assert.ok(twiml.includes('wss://lyly.example.com' + relay));
   const wrongPath = twilio.getExpectedTwilioSignature(authToken, origin + '/wrong', params);
   assert.equal((await fetch(local + webhook, { method: 'POST', body, headers: {
@@ -221,7 +227,33 @@ test('uses the streaming Gemini endpoint and keeps API key out of the URL', asyn
   const payload = JSON.parse(request.options.body);
   assert.equal(payload.contents[0].parts[0].text, 'chào');
   assert.match(payload.systemInstruction.parts[0].text, /cánh cửa phép thuật/);
+  assert.match(payload.systemInstruction.parts[0].text, /không bao giờ im lặng/);
   assert.ok(payload.generationConfig.maxOutputTokens >= 512);
+});
+
+test('retries once on transient Gemini 503 and speaks a polite farewell on expire', async () => {
+  let calls = 0;
+  const generate = createGemini({
+    apiKey: 'fake-api-key', model: 'gemini-3.5-flash-lite',
+    fetchImpl: async () => {
+      calls++;
+      if (calls === 1) return new Response('{"error":{"message":"busy"}}', { status: 503 });
+      return new Response('data: {"candidates":[{"content":{"parts":[{"text":"Tiếp tục nhé."}]}}]}\n\n');
+    },
+  });
+  const abort = new AbortController();
+  const out = await Array.fromAsync(generate([{ role: 'user', text: 'tiếp đi' }], abort.signal));
+  assert.equal(calls, 2);
+  assert.deepEqual(out, ['Tiếp tục nhé.']);
+
+  const sent = [];
+  const s = createSession({ send: m => sent.push(m), async *respond() { yield 'ok'; } });
+  await s.onMessage(setup);
+  s.expire();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].type, 'text');
+  assert.equal(sent[0].last, true);
+  assert.deepEqual(sent[1], { type: 'end' });
 });
 
 test('trims pasted env credentials and treats blank optional vars as defaults', () => {

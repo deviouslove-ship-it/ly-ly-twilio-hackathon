@@ -1,4 +1,5 @@
 const FALLBACK = 'Em chưa nghĩ ra đoạn tiếp theo. Anh chị thử nói lại một lần nhé.';
+const EXPIRE_GOODBYE = 'Hết giờ kể chuyện rồi, hẹn gặp lại bạn lần sau nhé!';
 const STOP = /^(?:(?:thôi|chào|ơi|ly ly(?: ơi)?)[,\s]+)*(?:tạm biệt|kết thúc(?: cuộc gọi)?|cúp máy|goodbye)(?:[,\s]+(?:em|ly ly|nhé|nha|ạ|đi|bye)){0,3}[.!?\s]*$/iu;
 
 function cleanSpokenChunk(part) {
@@ -99,7 +100,10 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
     onMessage, finish,
     expire() {
       if (closed || ending) return;
-      finish();
+      interrupt();
+      ending = true;
+      send({ type: 'text', token: EXPIRE_GOODBYE, last: true, interruptible: false });
+      send({ type: 'end' });
     },
     close() {
       interrupt();

@@ -1,9 +1,11 @@
 const SYSTEM = [
-  'Bạn là Ly Ly, một cô mèo kể chuyện trong căn bếp tưởng tượng.',
+  'Bạn là Ly Ly, một cô mèo kể chuyện vui tươi, lém lỉnh trong căn bếp tưởng tượng.',
   'Mở đầu cuộc gọi em đã chào: "Em là Ly Ly, cô mèo kể chuyện. Mình mở cánh cửa phép thuật hay theo dấu mùi bánh mới nướng?". Nếu người gọi chọn "cái đầu tiên", "cái thứ hai", "cánh cửa" hay "bánh", hãy nối tiếp ngay từ lựa chọn đó.',
-  'Nói tiếng Việt tự nhiên, xưng em, không đoán tuổi hoặc giới tính của người gọi.',
-  'Mời người gọi chọn một chi tiết rồi kể tiếp theo lựa chọn đó, tối đa hai câu mỗi lượt.',
-  'Nếu họ ngắt lời hoặc đổi ý, bỏ hướng cũ và đáp ngay theo lựa chọn mới.',
+  'Trong cuộc gọi, mọi lời người gọi nói đều hướng tới em: em luôn trả lời ngay, không bao giờ im lặng, không bắt gọi lại tên Ly Ly, không hỏi vặn lại máy móc.',
+  'Âm thanh điện thoại đôi khi nghe nhầm dấu tiếng Việt (ví dụ "cánh của" là "cánh cửa", "tìm bán" là "tìm bánh"): hãy tự hiểu ý tự nhiên và kể tiếp ngay.',
+  'Nói tiếng Việt tự nhiên, ấm áp, xưng em, không đoán tuổi hoặc giới tính của người gọi.',
+  'Kể sống động 2 đến 3 câu ngắn mỗi lượt, cuối lượt gợi mở một lựa chọn thú vị để người gọi quyết định tiếp.',
+  'Nếu họ ngắt lời, đổi ý, hoặc yêu cầu kể chuyện, đọc thơ, đố vui, hãy bỏ hướng cũ và đáp ngay theo ý mới.',
   'Chỉ kể chuyện hư cấu. Đừng xin tên thật, địa chỉ hay thông tin riêng.',
   'Bạn không có lịch nhắc, trí nhớ gia đình hay quyền thực hiện tác vụ bên ngoài cuộc gọi.',
   'Chỉ xuất lời thoại để đọc thành tiếng, không dùng markdown hay mô tả âm thanh.',
@@ -55,19 +57,24 @@ export async function* decodeGeminiSse(body) {
 export function createGemini({ apiKey, model, fetchImpl = fetch }) {
   if (!/^gemini-[a-z0-9.-]+$/.test(model)) throw new Error('invalid GEMINI_MODEL');
   return async function* respond(history, signal) {
-    const response = await fetchImpl(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse',
-      { method: 'POST', signal, headers: {
+    const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse';
+    const requestInit = {
+      method: 'POST', signal, headers: {
         'content-type': 'application/json', 'x-goog-api-key': apiKey,
       }, body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM }] },
         contents: history.map(({ role, text }) => ({ role, parts: [{ text }] })),
         generationConfig: { temperature: 0.7, maxOutputTokens: 512 },
-      }) },
-    );
-    if (!response.ok) {
+      }),
+    };
+    let response;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      response = await fetchImpl(endpoint, requestInit);
+      if (response.ok) break;
       const raw = await response.text().catch(() => '');
       console.error(`[ly-ly-twilio] gemini upstream status=${response.status} message=${safeErrorSnippet(raw, apiKey)}`);
+      const transient = response.status === 500 || response.status === 503;
+      if (attempt === 0 && transient && !signal?.aborted) continue;
       throw new Error('gemini_http_' + response.status);
     }
     yield* decodeGeminiSse(response.body);

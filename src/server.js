@@ -8,6 +8,8 @@ import { createSession } from './session.js';
 const WEBHOOK = '/twilio/voice';
 const RELAY = '/twilio/relay';
 const GREETING = 'Em là Ly Ly, cô mèo kể chuyện. Mình mở cánh cửa phép thuật hay theo dấu mùi bánh mới nướng?';
+const DEFAULT_TTS_VOICE = 'vi-VN-Wavenet-A';
+const SPEECH_HINTS = 'Ly Ly, cánh cửa phép thuật, mùi bánh mới nướng, đi tìm bánh, khoan, dừng lại, kể tiếp, tạm biệt';
 
 function integer(value, fallback, min, max) {
   const raw = typeof value === 'string' ? value.trim() : value;
@@ -25,9 +27,12 @@ export function settings(env) {
   const apiKey = typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
   if (!authToken || !apiKey) throw new Error('missing server credentials');
   const rawModel = typeof env.GEMINI_MODEL === 'string' ? env.GEMINI_MODEL.trim() : '';
+  const rawVoice = typeof env.TTS_VOICE === 'string' ? env.TTS_VOICE.trim() : '';
+  const ttsVoice = rawVoice || DEFAULT_TTS_VOICE;
+  if (!/^[a-zA-Z0-9_-]{3,64}$/.test(ttsVoice)) throw new Error('invalid TTS_VOICE');
   return {
     origin: url.origin, authToken,
-    apiKey, model: rawModel || 'gemini-3.5-flash-lite',
+    apiKey, model: rawModel || 'gemini-3.5-flash-lite', ttsVoice,
     port: integer(env.PORT, 3000, 1, 65535),
     maxCalls: integer(env.MAX_CONCURRENT_CALLS, 3, 1, 30),
     callMs: integer(env.MAX_CALL_SECONDS, 180, 30, 600) * 1000,
@@ -92,9 +97,15 @@ export function createLyLyServer(config, respond = createGemini(config)) {
       const xml = new twilio.twiml.VoiceResponse();
       xml.connect().conversationRelay({
         url: wsUrl, language: 'vi-VN', transcriptionProvider: 'Google', speechModel: 'latest_long',
-        ttsProvider: 'Google', voice: 'vi-VN-Standard-A', welcomeGreeting: GREETING,
+        ttsProvider: 'Google', voice: config.ttsVoice ?? DEFAULT_TTS_VOICE,
+        welcomeGreeting: GREETING,
         welcomeGreetingInterruptible: 'speech', interruptible: 'speech',
-        reportInputDuringAgentSpeech: 'speech', speechTimeout: 'auto',
+        interruptSensitivity: 'medium',
+        echoPromptFiltering: true,
+        partialPrompts: false,
+        applicationReconnect: true,
+        hints: SPEECH_HINTS,
+        speechTimeout: 'auto',
       });
       return respondHTTP(res, 200, 'text/xml; charset=utf-8', xml.toString());
     } catch (err) {
