@@ -9,7 +9,19 @@ const WEBHOOK = '/twilio/voice';
 const RELAY = '/twilio/relay';
 const GREETING = 'Em là Ly Ly, cô mèo kể chuyện. Mình mở cánh cửa phép thuật hay theo dấu mùi bánh mới nướng?';
 const DEFAULT_TTS_VOICE = 'vi-VN-Wavenet-A';
+const DEFAULT_SPEECH_TIMEOUT = '1000';
 const SPEECH_HINTS = 'Ly Ly, cánh cửa phép thuật, mùi bánh mới nướng, đi tìm bánh, khoan, dừng lại, kể tiếp, tạm biệt';
+
+function speechTimeoutValue(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return DEFAULT_SPEECH_TIMEOUT;
+  if (raw.toLowerCase() === 'auto') return 'auto';
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 600 || parsed > 5000) {
+    throw new Error('invalid SPEECH_TIMEOUT_MS');
+  }
+  return String(parsed);
+}
 
 function integer(value, fallback, min, max) {
   const raw = typeof value === 'string' ? value.trim() : value;
@@ -30,9 +42,10 @@ export function settings(env) {
   const rawVoice = typeof env.TTS_VOICE === 'string' ? env.TTS_VOICE.trim() : '';
   const ttsVoice = rawVoice || DEFAULT_TTS_VOICE;
   if (!/^[a-zA-Z0-9_-]{3,64}$/.test(ttsVoice)) throw new Error('invalid TTS_VOICE');
+  const speechTimeout = speechTimeoutValue(env.SPEECH_TIMEOUT_MS);
   return {
     origin: url.origin, authToken,
-    apiKey, model: rawModel || 'gemini-3.5-flash-lite', ttsVoice,
+    apiKey, model: rawModel || 'gemini-3.5-flash-lite', ttsVoice, speechTimeout,
     port: integer(env.PORT, 3000, 1, 65535),
     maxCalls: integer(env.MAX_CONCURRENT_CALLS, 3, 1, 30),
     callMs: integer(env.MAX_CALL_SECONDS, 180, 30, 600) * 1000,
@@ -105,7 +118,7 @@ export function createLyLyServer(config, respond = createGemini(config)) {
         partialPrompts: false,
         applicationReconnect: true,
         hints: SPEECH_HINTS,
-        speechTimeout: 'auto',
+        speechTimeout: config.speechTimeout ?? DEFAULT_SPEECH_TIMEOUT,
       });
       return respondHTTP(res, 200, 'text/xml; charset=utf-8', xml.toString());
     } catch (err) {
@@ -133,25 +146,37 @@ export function createLyLyServer(config, respond = createGemini(config)) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
       return;
     }
+    try {
+      socket.setNoDelay(true);
+      socket.setKeepAlive(true, 15_000);
+    } catch { /* non-TCP test sockets */ }
     sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit('connection', ws));
   });
   sockets.on('connection', (ws) => {
+    const pingMs = config.pingMs ?? 20_000;
+    let alive = true;
+    ws.on('pong', () => { alive = true; });
     const session = createSession({ respond, maxTurns: config.maxTurns, send(message) {
       if (ws.readyState === WebSocket.OPEN) {
         try { ws.send(JSON.stringify(message)); } catch { ws.terminate(); }
       }
     } });
     const ping = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        try { ws.ping(); } catch { ws.terminate(); }
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (!alive) {
+        ws.terminate();
+        return;
       }
-    }, 25_000);
+      alive = false;
+      try { ws.ping(); } catch { ws.terminate(); }
+    }, pingMs);
     const expire = setTimeout(() => session.expire(), config.callMs);
-    const cleanup = setTimeout(() => ws.terminate(), config.callMs + 3000);
+    const cleanup = setTimeout(() => ws.terminate(), config.callMs + 6000);
     ping.unref();
     expire.unref();
     cleanup.unref();
     ws.on('message', (raw, binary) => {
+      alive = true;
       if (binary) return ws.close(1003, 'text required');
       let message;
       try { message = JSON.parse(raw.toString()); }

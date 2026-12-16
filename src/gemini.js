@@ -22,9 +22,14 @@ function safeErrorSnippet(raw, apiKey) {
   return msg.length > 160 ? msg.slice(0, 160) + '…' : msg;
 }
 
-export async function* decodeGeminiSse(body) {
+export async function* decodeGeminiSse(body, signal) {
   if (!body) throw new Error('missing_stream');
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  const onAbort = () => { void reader.cancel().catch(() => {}); };
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
   let buffer = '';
   const consume = (event) => {
     const data = event.split(/\r?\n/).filter(line => line.startsWith('data:'))
@@ -37,7 +42,9 @@ export async function* decodeGeminiSse(body) {
   };
   try {
     while (true) {
+      signal?.throwIfAborted();
       const { value, done } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       buffer += value;
       if (buffer.length > 512_000) throw new Error('gemini_frame_too_large');
@@ -49,6 +56,7 @@ export async function* decodeGeminiSse(body) {
     }
     if (buffer.trim()) yield* consume(buffer);
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
@@ -77,6 +85,6 @@ export function createGemini({ apiKey, model, fetchImpl = fetch }) {
       if (attempt === 0 && transient && !signal?.aborted) continue;
       throw new Error('gemini_http_' + response.status);
     }
-    yield* decodeGeminiSse(response.body);
+    yield* decodeGeminiSse(response.body, signal);
   };
 }

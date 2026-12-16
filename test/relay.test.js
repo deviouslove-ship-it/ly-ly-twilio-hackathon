@@ -173,6 +173,7 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   assert.match(twiml, /partialPrompts="false"/);
   assert.match(twiml, /applicationReconnect="true"/);
   assert.match(twiml, /hints="[^"]*cánh cửa phép thuật/);
+  assert.match(twiml, /speechTimeout="1000"/);
   assert.ok(!twiml.includes('reportInputDuringAgentSpeech="speech"'));
   assert.ok(twiml.includes('wss://lyly.example.com' + relay));
   const wrongPath = twilio.getExpectedTwilioSignature(authToken, origin + '/wrong', params);
@@ -273,6 +274,10 @@ test('trims pasted env credentials and treats blank optional vars as defaults', 
   assert.equal(cfg.callMs, 180_000);
   assert.equal(cfg.maxCalls, 3);
   assert.equal(cfg.maxTurns, 18);
+  assert.equal(cfg.speechTimeout, '1000');
+  assert.equal(vercelSettings({ ...fakeVercelEnv, SPEECH_TIMEOUT_MS: 'auto' }).speechTimeout, 'auto');
+  assert.equal(vercelSettings({ ...fakeVercelEnv, SPEECH_TIMEOUT_MS: '1200' }).speechTimeout, '1200');
+  assert.throws(() => vercelSettings({ ...fakeVercelEnv, SPEECH_TIMEOUT_MS: '200' }));
 });
 
 test('handles natural Vietnamese farewells, strips markdown, and logs Twilio errors', async () => {
@@ -326,4 +331,35 @@ test('accepts signed Twilio webhook with query string and WebSocket upgrade with
   await once(ws, 'open');
   ws.close();
   await once(ws, 'close');
+});
+
+test('terminates unresponsive zombie WebSockets on missed pong and aborts stalled SSE streams',
+  { timeout: 5000 }, async (t) => {
+  const { server, sockets } = createLyLyServer({
+    origin, authToken, maxCalls: 1, maxTurns: 2, callMs: 30_000, pingMs: 40,
+  }, async function* () { yield 'ok'; });
+  server.listen(0, '127.0.0.1');
+  t.after(async () => {
+    for (const ws of sockets.clients) ws.terminate();
+    sockets.close();
+    await new Promise(resolve => server.close(resolve));
+  });
+  await once(server, 'listening');
+  const sig = twilio.getExpectedTwilioSignature(authToken, 'wss://lyly.example.com/twilio/relay', {});
+  const ws = new WebSocket('ws://127.0.0.1:' + server.address().port + '/twilio/relay', {
+    headers: { 'x-twilio-signature': sig },
+    autoPong: false,
+  });
+  await once(ws, 'open');
+  await once(ws, 'close');
+  for (let i = 0; i < 10 && sockets.clients.size > 0; i++) await tick();
+  assert.equal(sockets.clients.size, 0);
+
+  // Stalled SSE reader cancels cleanly when AbortSignal fires.
+  const abort = new AbortController();
+  const stalled = new ReadableStream({ start() { /* never enqueues */ } });
+  setTimeout(() => abort.abort(new Error('timeout')), 25);
+  await assert.rejects(async () => {
+    for await (const _ of decodeGeminiSse(stalled, abort.signal)) { /* noop */ }
+  });
 });
