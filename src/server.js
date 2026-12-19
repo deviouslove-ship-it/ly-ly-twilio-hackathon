@@ -113,10 +113,12 @@ export function createLyLyServer(config, respond = createGemini(config)) {
         return plain(res, 403, 'forbidden');
       }
       const xml = new twilio.twiml.VoiceResponse();
-      const google = { transcriptionProvider: 'Google', ttsProvider: 'Google', hints: SPEECH_HINTS };
-      const vietnamese = { ...google, speechModel: 'latest_long', voice: config.ttsVoice ?? DEFAULT_TTS_VOICE };
+      const vietnamese = { ttsProvider: 'Google', voice: config.ttsVoice ?? DEFAULT_TTS_VOICE };
       const relay = xml.connect().conversationRelay({
-        url: wsUrl, language: 'vi-VN', ...vietnamese,
+        url: wsUrl,
+        transcriptionProvider: 'Deepgram', speechModel: 'nova-3-general', transcriptionLanguage: 'multi',
+        hints: SPEECH_HINTS,
+        ttsLanguage: 'vi-VN', ...vietnamese,
         welcomeGreeting: GREETING,
         welcomeGreetingInterruptible: 'speech', interruptible: 'speech',
         interruptSensitivity: 'medium',
@@ -126,7 +128,7 @@ export function createLyLyServer(config, respond = createGemini(config)) {
         speechTimeout: config.speechTimeout ?? DEFAULT_SPEECH_TIMEOUT,
       });
       relay.language({ code: 'vi-VN', ...vietnamese });
-      relay.language({ code: 'en-US', ...google, speechModel: 'telephony', voice: 'en-US-Wavenet-F' });
+      relay.language({ code: 'en-US', ttsProvider: 'Google', voice: 'en-US-Wavenet-F' });
       return respondHTTP(res, 200, 'text/xml; charset=utf-8', xml.toString());
     } catch (err) {
       console.error('[ly-ly-twilio] webhook error:', err instanceof Error ? err.message : 'bad_request');

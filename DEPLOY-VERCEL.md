@@ -36,13 +36,17 @@ The smoke check expects `GET /api/healthz` to return 200 with configuration pres
 2. The demo number **+1 447-221-4879** uses **POST `https://ly-ly-twilio-hackathon.vercel.app/api/twilio/voice`**. The application returns **`wss://ly-ly-twilio-hackathon.vercel.app/api/twilio/relay`** in TwiML with both `vi-VN` and `en-US` language profiles. Keep these URLs unchanged.
 3. If Twilio shows 403, first verify the exact stable URL, webhook method, account/subaccount token, and production access settings. Do not bypass signature checking. If a call opens with no reply, inspect Twilio's debugger and the Vercel Function logs for the same call, then check Gemini model access.
 
+The webhook requests Deepgram `nova-3-general` with `transcriptionLanguage="multi"` for the whole call. Twilio manages recognition, so the server needs no Deepgram key. Google TTS starts in `vi-VN` and switches between the two configured voices. Only recognition uses `multi`.
+
+Verify this provider combination with a live call. [Twilio's automatic detection guidance](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay#automatic-language-detection) warns about provider restrictions for `multi` and specifies ElevenLabs for multilingual TTS. If the call ends during setup, check the Twilio Debugger for a provider or language error. The HTTP and WebSocket smoke checks cannot detect that failure.
+
 ## 4. Check the judge's experience before submitting
 
 - Call from an outside phone number that was **not** verified in the Twilio account. Twilio trial [can block inbound calls from unverified numbers](https://www.twilio.com/docs/api/errors/21264). A test from the owner's own verified number is not enough.
 - Listen for the Vietnamese greeting followed by the English invitation. Try interrupting each part on separate calls.
-- Start in Vietnamese with “Mở cánh cửa phép thuật” (“Open the magic door”). Ask “What happens next?” and check that Ly Ly continues the same scene in English. Interrupt with “Khoan, đi tìm bánh đi” (“Wait, let's look for bread”). Expect her to stop and follow the new choice in Vietnamese.
-- Redial and start in English with “The bread” or “The second one.” Check for a fresh story in English. Say “Kể tiếp đi” (“Keep going”) to switch back to Vietnamese. End with “Goodbye” or “Tạm biệt.”
-- Google transcribes the first turn in Vietnamese. The server uses the final transcript to switch both recognition and playback. If a short choice is misheard, try “Please follow the smell of freshly baked bread” or “Mình đi tìm bánh nhé.” See [how switching works](README.md#how-switching-works).
+- Start in English with “The door” or “The first one.” Check that the first reply is in English. Say “Kể tiếp đi” (“Keep going”) and listen for the same scene in Vietnamese. Interrupt with “Wait, let's look for bread instead” and check that Ly Ly switches back to English.
+- Redial and start in Vietnamese with “Mình đi tìm bánh nhé” (“Let's look for bread”). Expect a fresh story in Vietnamese. Ask “What happens next?” and check that the story continues in English. End with “Goodbye” or “Tạm biệt.”
+- If a short choice is misheard, repeat it as a sentence. See [how switching works](README.md#how-switching-works).
 - Record a real call for the public YouTube demo, include English subtitles for Vietnamese audio, and keep the number and service available through judging. Follow the [official rules](https://twilio.devpost.com/rules). Save the checked-in SHA and the stable demo number in the submission evidence.
 - **Rollback:** If a later deploy breaks a working demo, roll back only the contest project's production alias to its last known-good deployment, verify it with an outside call, and check that Twilio still points to that stable alias.
 

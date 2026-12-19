@@ -2,20 +2,20 @@
 
 Call **[+1 447-221-4879](tel:+14472214879)** to meet Ly Ly, a mischievous storytelling cat in an imaginary kitchen. Pick the magic door or follow the smell of freshly baked bread. Speak Vietnamese or English, switch languages mid-story, or interrupt Ly Ly to change the scene. All you need is a phone.
 
-Twilio Programmable Voice connects the phone to Conversation Relay. The Node.js WebSocket server streams Gemini's replies back to Twilio for speech. Both entry points validate Twilio signatures. The server keeps a short history in memory for each call and saves no recordings or transcripts. Twilio and Google process the conversation. Please avoid sensitive information.
+Twilio Programmable Voice connects the phone to Conversation Relay. The Node.js WebSocket server streams Gemini's replies back to Twilio for speech. Both entry points validate Twilio signatures. The server keeps a short history in memory for each call and saves no recordings or transcripts. Twilio, Deepgram and Google process the conversation. Please avoid sensitive information.
 
 ## How switching works
 
-The interruptible greeting starts in Vietnamese. A queued English reply tagged with `lang="en-US"` uses the English voice without changing the initial recognizer. The [TwiML language settings](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay#language-settings) configure Google speech recognition and playback for both languages.
+You can start in English or Vietnamese, even during the greeting. The call requests [Deepgram Nova-3 multilingual recognition](https://developers.deepgram.com/changelog/2026/10/23) through Twilio with `speechModel="nova-3-general"` and `transcriptionLanguage="multi"`. Recognition stays multilingual from the first utterance through the end of the call.
 
-| Language | Speech model | Default voice |
+The greeting starts in Vietnamese. The English invitation uses a separate text message tagged with `lang="en-US"`. Both parts allow interruptions. Google reads each reply using one of two voices.
+
+| Detected language | Reply language | Default Google voice |
 | --- | --- | --- |
-| Vietnamese (`vi-VN`) | `latest_long` | `vi-VN-Wavenet-A` |
-| US English (`en-US`) | `telephony` | `en-US-Wavenet-F` |
+| `vi` | Vietnamese (`vi-VN`) | `vi-VN-Wavenet-A` |
+| `en` | US English (`en-US`) | `en-US-Wavenet-F` |
 
-The server checks each final transcript for language cues. On a switch, it sends a [Conversation Relay language message](https://www.twilio.com/docs/voice/conversationrelay/dynamic-configuration#switch-languages) before the next spoken reply. The voice and recognizer change together. Gemini continues with the same story history.
-
-Google starts in Vietnamese and recognizes one language at a time. [Twilio's prompt language field](https://www.twilio.com/docs/voice/conversationrelay/websocket-messages#prompt-message) reflects the active recognizer. The first phrase in a different language can be misheard, especially if it is short. Try a full sentence such as “Please open the magic door” or “Mình đi tìm bánh nhé” if a switch is missed.
+The server reads [Twilio's `prompt.lang` field](https://www.twilio.com/docs/voice/conversationrelay/websocket-messages#prompt-message) on each final utterance. If the tag is missing or unsupported, the server checks the transcript for familiar words and otherwise keeps the current voice. On a switch, a [language message](https://www.twilio.com/docs/voice/conversationrelay/dynamic-configuration#switch-languages) changes only `ttsLanguage`. Gemini continues the same story in the selected language.
 
 ## Deploy on Vercel
 

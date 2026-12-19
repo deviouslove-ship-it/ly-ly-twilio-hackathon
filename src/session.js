@@ -13,18 +13,20 @@ const MESSAGES = {
 };
 const STOP = /^(?:(?:thôi|chào|ơi|ly ly(?: ơi)?)[,\s]+)*(?:tạm biệt|kết thúc(?: cuộc gọi)?|cúp máy|goodbye)(?:[,\s]+(?:em|ly ly|nhé|nha|ạ|đi|bye)){0,3}[.!?\s]*$/iu;
 
-// With fixed Google STT, prompt.lang echoes the recognizer, even after a caller switches.
 function callerLanguage(text, lang, current) {
+  // Multilingual STT normally reports a primary tag. Accept regional tags too.
+  if (typeof lang === 'string') {
+    const primary = lang.toLowerCase().split('-')[0];
+    if (primary === 'en') return 'en-US';
+    if (primary === 'vi') return 'vi-VN';
+  }
+  // Fall back to the transcript only when the tag is missing or unsupported.
   const words = text.toLowerCase().normalize('NFC').match(/\p{L}+/gu) ?? [];
   const vi = words.filter(word => /[đ\p{M}]/u.test(word.normalize('NFD')) ||
     /^(canh|cua|banh|minh|khoan|tiep|chuyen|dau|thu|xin|chao|di|hay|em|toi|ke|chon|mo|tim|con|cho|nhe)$/.test(word));
   const en = words.filter(word =>
     /^(the|door|bread|first|second|please|english|let|i|we|you|yes|no|wait|what|hello|hi|go|open|tell|story|keep|going)$/.test(word));
   if (vi.length || en.length) return vi.length >= en.length ? 'vi-VN' : 'en-US';
-  // A name, number or backchannel alone is weak evidence for changing voices.
-  if (words.some(word => /^[a-z]{3,}$/.test(word) && !['okay', 'hmm'].includes(word))) return 'en-US';
-  if (/^en(-US)?$/i.test(lang)) return 'en-US';
-  if (/^vi(-VN)?$/i.test(lang)) return 'vi-VN';
   return current;
 }
 
@@ -94,7 +96,8 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
     const next = callerLanguage(text, message.lang, language);
     if (next !== language) {
       language = next;
-      send({ type: 'language', transcriptionLanguage: language, ttsLanguage: language });
+      // Leave Deepgram in multi mode for the next utterance, including interruptions.
+      send({ type: 'language', ttsLanguage: language });
     }
     turns++;
     const owner = new AbortController();
