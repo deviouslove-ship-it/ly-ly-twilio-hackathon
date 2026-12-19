@@ -15,6 +15,64 @@ const prompt = (voicePrompt) => ({ type: 'prompt', last: true, voicePrompt });
 const encode = new TextEncoder();
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+async function startCall(session, output) {
+  await session.onMessage(setup);
+  const greeting = output.shift();
+  assert.equal(greeting.type, 'text');
+  assert.equal(greeting.lang, 'en-US');
+  assert.match(greeting.token, /Hi.*magic door.*freshly baked bread.*English or Vietnamese/);
+  assert.equal(greeting.interruptible, true);
+  assert.equal(greeting.last, true);
+}
+
+test('switches both Google languages before speaking and keeps heard story across switches', async () => {
+  const output = [], turns = [];
+  const s = createSession({ send: m => output.push(m), async *respond(history, signal, language) {
+    turns.push({ history: structuredClone(history), language });
+    yield ['A fox holds a key. Is it gold or silver?', 'The key is silver. A dragon flies in.', 'Cáo mở cửa bằng chìa khóa bạc.'][turns.length - 1];
+  } });
+  await startCall(s, output);
+  await s.onMessage(setup);
+  await s.onMessage({ ...prompt('the'), last: false });
+  assert.deepEqual(output, []);
+  await s.onMessage({ ...prompt('The door!'), lang: 'vi-VN' });
+  await s.onMessage({ ...prompt('The second one.'), lang: 'en-US' });
+  await s.onMessage({ type: 'interrupt', utteranceUntilInterrupt: 'The key is silver.' });
+  await s.onMessage({ ...prompt('Mở cánh cửa đi'), lang: 'en-US' });
+  assert.deepEqual(output.map(m => m.type), ['language', 'text', 'text', 'language', 'text']);
+  assert.deepEqual(output[0], { type: 'language', transcriptionLanguage: 'en-US', ttsLanguage: 'en-US' });
+  assert.deepEqual(output[3], { type: 'language', transcriptionLanguage: 'vi-VN', ttsLanguage: 'vi-VN' });
+  assert.deepEqual(turns.map(t => t.language), ['en-US', 'en-US', 'vi-VN']);
+  assert.deepEqual(turns[2].history, [
+    { role: 'user', text: 'The door!' },
+    { role: 'model', text: 'A fox holds a key. Is it gold or silver?' },
+    { role: 'user', text: 'The second one.' },
+    { role: 'model', text: 'The key is silver.' },
+    { role: 'user', text: 'Mở cánh cửa đi' },
+  ]);
+});
+
+test('recognizes short choices in either language without a prompt language tag', async () => {
+  const choices = ['the first one', 'cánh cửa', 'the bread', 'bánh', 'the second one', 'cái thứ hai'];
+  const output = [];
+  const s = createSession({ send: m => output.push(m), async *respond() { yield 'OK'; } });
+  await startCall(s, output);
+  for (const choice of choices) await s.onMessage(prompt(choice));
+  assert.deepEqual(output.filter(m => m.type === 'language').map(m => m.ttsLanguage),
+    ['en-US', 'vi-VN', 'en-US', 'vi-VN', 'en-US', 'vi-VN']);
+});
+
+test('English fallback and expiry stay in the caller’s language', async () => {
+  const output = [];
+  const s = createSession({ send: m => output.push(m), onError() {}, async *respond() {} });
+  await startCall(s, output);
+  await s.onMessage(prompt('Keep going!'));
+  s.expire();
+  assert.match(output[1].token, /say it again/);
+  assert.match(output[2].token, /Story time/);
+  assert.deepEqual(output[3], { type: 'end' });
+});
+
 test('parses split SSE with UTF-8 and ignores thought parts', async () => {
   const data = encode.encode('data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"private"},{"text":"Mèo Ly Ly"}]}}]}\r\n\r\n');
   const split = data.indexOf(0xc3) + 1;
@@ -28,7 +86,7 @@ test('parses split SSE with UTF-8 and ignores thought parts', async () => {
   assert.deepEqual(out, ['Mèo Ly Ly']);
 });
 
-test('interrupt cancels a stale response before processing the new choice', async () => {
+test('interrupt cancels a stale response before processing a choice in English', async () => {
   const output = [];
   let unblock, signal, seen;
   const gate = new Promise(resolve => { unblock = resolve; });
@@ -41,22 +99,24 @@ test('interrupt cancels a stale response before processing the new choice', asyn
       yield ' cũ';
     } else {
       seen = history;
-      yield 'Vậy mình đi tìm bánh nhé.';
+      yield 'Let’s look for bread.';
     }
   } });
-  await s.onMessage(setup);
+  await startCall(s, output);
   await s.onMessage({ ...prompt('mở'), last: false });
   const old = s.onMessage(prompt('mở cửa'));
   await tick();
   assert.equal(output[0].token, 'Đằng sau ');
   await s.onMessage({ type: 'interrupt', utteranceUntilInterrupt: 'Đằng sau' });
   assert.ok(signal.aborted);
-  await s.onMessage(prompt('đi tìm bánh'));
+  await s.onMessage(prompt('Wait, find the bread instead.'));
   unblock();
   await old;
-  assert.deepEqual(seen, [{ role: 'user', text: 'đi tìm bánh' }]);
-  assert.deepEqual(output.map(m => [m.token, m.last]), [
-    ['Đằng sau ', false], ['Vậy mình đi tìm bánh nhé.', true],
+  assert.deepEqual(seen, [{ role: 'user', text: 'Wait, find the bread instead.' }]);
+  assert.deepEqual(output, [
+    { type: 'text', token: 'Đằng sau ', last: false, interruptible: true },
+    { type: 'language', transcriptionLanguage: 'en-US', ttsLanguage: 'en-US' },
+    { type: 'text', token: 'Let’s look for bread.', last: true, interruptible: true },
   ]);
 });
 
@@ -70,12 +130,12 @@ test('provides a spoken fallback, bounds turns and does not share calls', async 
   const a = createSession({ ...args, send: m => output.push(m) });
   const b = createSession({ ...args, send: m => next.push(m) });
   await a.onMessage(prompt('before setup'));
-  await a.onMessage(setup);
+  await startCall(a, output);
   await a.onMessage(prompt('rỗng'));
   await a.onMessage(prompt('thử lại'));
   assert.match(output[0].token, /thử nói lại/);
   assert.deepEqual(output[1], { type: 'end' });
-  await b.onMessage(setup);
+  await startCall(b, next);
   await b.onMessage(prompt('bắt đầu'));
   assert.equal(next[0].token, 'Chào từ cuộc gọi khác');
 });
@@ -168,7 +228,21 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   } });
   const twiml = await response.text();
   assert.match(twiml, /<ConversationRelay[^>]+language="vi-VN"/);
-  assert.match(twiml, /voice="vi-VN-Wavenet-A"/);
+  assert.match(twiml, /welcomeGreeting="Xin chào[^"]*cánh cửa phép thuật[^"]*mùi bánh mới nướng/);
+  assert.match(twiml, /welcomeGreetingInterruptible="speech"/);
+  assert.match(twiml, /interruptible="speech"/);
+  const languages = twiml.match(/<Language\s[^>]+>/g);
+  assert.equal(languages.length, 2);
+  for (const [code, model, voice] of [
+    ['vi-VN', 'latest_long', 'vi-VN-Wavenet-A'], ['en-US', 'telephony', 'en-US-Wavenet-F'],
+  ]) {
+    const tag = languages.find(tag => tag.includes('code="' + code + '"'));
+    assert.ok(tag.includes('speechModel="' + model + '"'));
+    assert.ok(tag.includes('voice="' + voice + '"'));
+    assert.match(tag, /transcriptionProvider="Google"/);
+    assert.match(tag, /ttsProvider="Google"/);
+    assert.match(tag, /hints="[^"]*cánh cửa[^"]*bánh[^"]*the door[^"]*the bread/);
+  }
   assert.match(twiml, /echoPromptFiltering="true"/);
   assert.match(twiml, /partialPrompts="false"/);
   assert.match(twiml, /applicationReconnect="true"/);
@@ -198,8 +272,13 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   const ws = new WebSocket(socketUrl, { headers });
   await once(ws, 'open');
   await rejected(headers, 503);
-  const result = once(ws, 'message');
+  const welcome = once(ws, 'message');
   ws.send(JSON.stringify(setup));
+  const english = JSON.parse((await welcome)[0]);
+  assert.equal(english.lang, 'en-US');
+  assert.match(english.token, /magic door.*bread/);
+  assert.equal(english.interruptible, true);
+  const result = once(ws, 'message');
   ws.send(JSON.stringify(prompt('tìm bánh')));
   assert.deepEqual(JSON.parse((await result)[0]), {
     type: 'text', token: 'Ly Ly tìm thấy chiếc bánh.', last: true, interruptible: true,
@@ -219,7 +298,7 @@ test('uses the streaming Gemini endpoint and keeps API key out of the URL', asyn
       return new Response('data: {"candidates":[{"content":{"parts":[{"text":"Chào anh chị."}]}}]}\n\n');
     },
   });
-  const spoken = await Array.fromAsync(generate([{ role: 'user', text: 'chào' }], abort.signal));
+  const spoken = await Array.fromAsync(generate([{ role: 'user', text: 'chào' }], abort.signal, 'vi-VN'));
   assert.deepEqual(spoken, ['Chào anh chị.']);
   assert.match(request.url, /streamGenerateContent\?alt=sse$/);
   assert.ok(!request.url.includes('fake-api-key'));
@@ -229,6 +308,9 @@ test('uses the streaming Gemini endpoint and keeps API key out of the URL', asyn
   assert.equal(payload.contents[0].parts[0].text, 'chào');
   assert.match(payload.systemInstruction.parts[0].text, /cánh cửa phép thuật/);
   assert.match(payload.systemInstruction.parts[0].text, /không bao giờ im lặng/);
+  assert.match(payload.systemInstruction.parts[0].text, /Lượt này chỉ trả lời bằng tiếng Việt/);
+  await Array.fromAsync(generate([{ role: 'user', text: 'the first one' }], abort.signal, 'en-US'));
+  assert.match(JSON.parse(request.options.body).systemInstruction.parts[0].text, /Reply only in English/);
   assert.ok(payload.generationConfig.maxOutputTokens >= 512);
 });
 
@@ -249,7 +331,7 @@ test('retries once on transient Gemini 503 and speaks a polite farewell on expir
 
   const sent = [];
   const s = createSession({ send: m => sent.push(m), async *respond() { yield 'ok'; } });
-  await s.onMessage(setup);
+  await startCall(s, sent);
   s.expire();
   assert.equal(sent.length, 2);
   assert.equal(sent[0].type, 'text');
@@ -290,7 +372,7 @@ test('handles natural Vietnamese farewells, strips markdown, and logs Twilio err
       yield '**Cánh cửa** kêu *kẽo kẹt* mở ra.';
     },
   });
-  await s.onMessage(setup);
+  await startCall(s, output);
   await s.onMessage({ type: 'error', description: 'voice warning' });
   assert.deepEqual(errors, [['twilio_relay_error', 'voice warning']]);
   // Omitted last is accepted and markdown is stripped before TTS; story prompt with "tạm biệt" does not end call.

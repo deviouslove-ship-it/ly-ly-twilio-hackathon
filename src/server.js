@@ -7,10 +7,15 @@ import { createSession } from './session.js';
 
 const WEBHOOK = '/twilio/voice';
 const RELAY = '/twilio/relay';
-const GREETING = 'Em là Ly Ly, cô mèo kể chuyện. Mình mở cánh cửa phép thuật hay theo dấu mùi bánh mới nướng?';
+const GREETING = 'Xin chào, em là mèo Ly Ly! Mình mở cánh cửa phép thuật hay theo mùi bánh mới nướng?';
 const DEFAULT_TTS_VOICE = 'vi-VN-Wavenet-A';
 const DEFAULT_SPEECH_TIMEOUT = '1000';
-const SPEECH_HINTS = 'Ly Ly, cánh cửa phép thuật, mùi bánh mới nướng, đi tìm bánh, khoan, dừng lại, kể tiếp, tạm biệt';
+const SPEECH_HINTS = [
+  'Ly Ly', 'cánh cửa phép thuật', 'cánh cửa', 'mùi bánh mới nướng', 'bánh', 'đi tìm bánh',
+  'cái đầu tiên', 'cái thứ hai', 'khoan', 'dừng lại', 'kể tiếp', 'tạm biệt',
+  'magic door', 'the door', 'freshly baked bread', 'the bread', 'the first one', 'the second one',
+  'wait', 'stop', 'keep going', 'goodbye',
+].join(', ');
 
 function speechTimeoutValue(value) {
   const raw = typeof value === 'string' ? value.trim() : '';
@@ -108,18 +113,20 @@ export function createLyLyServer(config, respond = createGemini(config)) {
         return plain(res, 403, 'forbidden');
       }
       const xml = new twilio.twiml.VoiceResponse();
-      xml.connect().conversationRelay({
-        url: wsUrl, language: 'vi-VN', transcriptionProvider: 'Google', speechModel: 'latest_long',
-        ttsProvider: 'Google', voice: config.ttsVoice ?? DEFAULT_TTS_VOICE,
+      const google = { transcriptionProvider: 'Google', ttsProvider: 'Google', hints: SPEECH_HINTS };
+      const vietnamese = { ...google, speechModel: 'latest_long', voice: config.ttsVoice ?? DEFAULT_TTS_VOICE };
+      const relay = xml.connect().conversationRelay({
+        url: wsUrl, language: 'vi-VN', ...vietnamese,
         welcomeGreeting: GREETING,
         welcomeGreetingInterruptible: 'speech', interruptible: 'speech',
         interruptSensitivity: 'medium',
         echoPromptFiltering: true,
         partialPrompts: false,
         applicationReconnect: true,
-        hints: SPEECH_HINTS,
         speechTimeout: config.speechTimeout ?? DEFAULT_SPEECH_TIMEOUT,
       });
+      relay.language({ code: 'vi-VN', ...vietnamese });
+      relay.language({ code: 'en-US', ...google, speechModel: 'telephony', voice: 'en-US-Wavenet-F' });
       return respondHTTP(res, 200, 'text/xml; charset=utf-8', xml.toString());
     } catch (err) {
       console.error('[ly-ly-twilio] webhook error:', err instanceof Error ? err.message : 'bad_request');

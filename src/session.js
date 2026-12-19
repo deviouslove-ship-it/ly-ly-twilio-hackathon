@@ -1,6 +1,32 @@
-const FALLBACK = 'Em chưa nghĩ ra đoạn tiếp theo. Anh chị thử nói lại một lần nhé.';
-const EXPIRE_GOODBYE = 'Hết giờ kể chuyện rồi, hẹn gặp lại bạn lần sau nhé!';
+const ENGLISH_GREETING = 'Hi, I’m Ly Ly! Open the magic door or follow the smell of freshly baked bread? Choose in English or Vietnamese.';
+const MESSAGES = {
+  'vi-VN': {
+    fallback: 'Em chưa nghĩ ra đoạn tiếp theo. Mình thử nói lại một lần nhé.',
+    pause: ' Em xin dừng đoạn này ở đây nhé.',
+    goodbye: 'Hết giờ kể chuyện rồi, hẹn gặp lại bạn lần sau nhé!',
+  },
+  'en-US': {
+    fallback: 'My whiskers missed that. Could you say it again?',
+    pause: ' Let’s pause the story here.',
+    goodbye: 'Story time is up. See you next time!',
+  },
+};
 const STOP = /^(?:(?:thôi|chào|ơi|ly ly(?: ơi)?)[,\s]+)*(?:tạm biệt|kết thúc(?: cuộc gọi)?|cúp máy|goodbye)(?:[,\s]+(?:em|ly ly|nhé|nha|ạ|đi|bye)){0,3}[.!?\s]*$/iu;
+
+// With fixed Google STT, prompt.lang echoes the recognizer, even after a caller switches.
+function callerLanguage(text, lang, current) {
+  const words = text.toLowerCase().normalize('NFC').match(/\p{L}+/gu) ?? [];
+  const vi = words.filter(word => /[đ\p{M}]/u.test(word.normalize('NFD')) ||
+    /^(canh|cua|banh|minh|khoan|tiep|chuyen|dau|thu|xin|chao|di|hay|em|toi|ke|chon|mo|tim|con|cho|nhe)$/.test(word));
+  const en = words.filter(word =>
+    /^(the|door|bread|first|second|please|english|let|i|we|you|yes|no|wait|what|hello|hi|go|open|tell|story|keep|going)$/.test(word));
+  if (vi.length || en.length) return vi.length >= en.length ? 'vi-VN' : 'en-US';
+  // A name, number or backchannel alone is weak evidence for changing voices.
+  if (words.some(word => /^[a-z]{3,}$/.test(word) && !['okay', 'hmm'].includes(word))) return 'en-US';
+  if (/^en(-US)?$/i.test(lang)) return 'en-US';
+  if (/^vi(-VN)?$/i.test(lang)) return 'vi-VN';
+  return current;
+}
 
 function cleanSpokenChunk(part) {
   return part.replace(/[*_`#]+/g, '');
@@ -22,6 +48,7 @@ function buildContext(history, userText) {
 
 export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onError }) {
   let ready = false, closed = false, ending = false, turns = 0, active = null;
+  let language = 'vi-VN';
   let history = [];
   const logError = onError ?? ((code, detail) => {
     console.error(`[ly-ly-twilio] ${code}${detail ? ': ' + detail : ''}`);
@@ -45,7 +72,11 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
   async function onMessage(message) {
     if (!message || closed || ending) return;
     if (message.type === 'setup') {
-      if (typeof message.callSid === 'string' && message.callSid.startsWith('CA')) ready = true;
+      if (!ready && typeof message.callSid === 'string' && message.callSid.startsWith('CA')) {
+        ready = true;
+        // Queue the second half after the Vietnamese welcomeGreeting, in its own voice.
+        send({ type: 'text', token: ENGLISH_GREETING, lang: 'en-US', last: true, interruptible: true });
+      }
       return;
     }
     if (message.type === 'error') {
@@ -60,6 +91,11 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
     if (!text) return;
     if (STOP.test(text) || turns >= maxTurns) return finish();
     if (active) interrupt();
+    const next = callerLanguage(text, message.lang, language);
+    if (next !== language) {
+      language = next;
+      send({ type: 'language', transcriptionLanguage: language, ttsLanguage: language });
+    }
     turns++;
     const owner = new AbortController();
     const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(turnMs)]);
@@ -68,7 +104,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
     let pending = '', sent = '';
     const current = () => active === owner && !closed;
     try {
-      for await (const rawPart of respond(context, signal)) {
+      for await (const rawPart of respond(context, signal, language)) {
         if (!current()) return;
         signal.throwIfAborted();
         if (typeof rawPart !== 'string' || !rawPart) continue;
@@ -91,7 +127,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
       if (!current()) return;
       const reason = err instanceof Error ? err.message.slice(0, 120) : 'unknown';
       logError('turn_fallback', reason);
-      emit(sent ? ' Em xin dừng đoạn này ở đây nhé.' : FALLBACK, true);
+      emit(sent ? MESSAGES[language].pause : MESSAGES[language].fallback, true);
     } finally {
       if (current()) active = null;
     }
@@ -102,7 +138,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
       if (closed || ending) return;
       interrupt();
       ending = true;
-      send({ type: 'text', token: EXPIRE_GOODBYE, last: true, interruptible: false });
+      send({ type: 'text', token: MESSAGES[language].goodbye, last: true, interruptible: false });
       send({ type: 'end' });
     },
     close() {

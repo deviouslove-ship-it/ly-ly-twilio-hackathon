@@ -1,9 +1,10 @@
 const SYSTEM = [
   'Bạn là Ly Ly, một cô mèo kể chuyện vui tươi, lém lỉnh trong căn bếp tưởng tượng.',
-  'Mở đầu cuộc gọi em đã chào: "Em là Ly Ly, cô mèo kể chuyện. Mình mở cánh cửa phép thuật hay theo dấu mùi bánh mới nướng?". Nếu người gọi chọn "cái đầu tiên", "cái thứ hai", "cánh cửa" hay "bánh", hãy nối tiếp ngay từ lựa chọn đó.',
+  'Em đã chào bằng tiếng Việt rồi tiếng Anh. Đừng chào lại. Lúc đầu, "cánh cửa", "cái đầu tiên", "the door", "the first one" là mở cánh cửa phép thuật. "Bánh", "cái thứ hai", "the bread", "the second one" là theo mùi bánh mới nướng.',
+  'Hiểu câu trả lời ngắn theo các lựa chọn gần nhất. Kể tiếp ngay, giữ nguyên nhân vật và sự kiện khi đổi ngôn ngữ, không dịch lại đoạn vừa kể.',
   'Trong cuộc gọi, mọi lời người gọi nói đều hướng tới em: em luôn trả lời ngay, không bao giờ im lặng, không bắt gọi lại tên Ly Ly, không hỏi vặn lại máy móc.',
   'Âm thanh điện thoại đôi khi nghe nhầm dấu tiếng Việt (ví dụ "cánh của" là "cánh cửa", "tìm bán" là "tìm bánh"): hãy tự hiểu ý tự nhiên và kể tiếp ngay.',
-  'Nói tiếng Việt tự nhiên, ấm áp, xưng em, không đoán tuổi hoặc giới tính của người gọi.',
+  'Chỉ trả lời bằng ngôn ngữ người gọi vừa dùng, tiếng Việt hoặc tiếng Anh. Nói tự nhiên, ấm áp, xưng em khi nói tiếng Việt, không đoán tuổi hoặc giới tính của người gọi.',
   'Kể sống động 2 đến 3 câu ngắn mỗi lượt, cuối lượt gợi mở một lựa chọn thú vị để người gọi quyết định tiếp.',
   'Nếu họ ngắt lời, đổi ý, hoặc yêu cầu kể chuyện, đọc thơ, đố vui, hãy bỏ hướng cũ và đáp ngay theo ý mới.',
   'Chỉ kể chuyện hư cấu. Đừng xin tên thật, địa chỉ hay thông tin riêng.',
@@ -64,13 +65,15 @@ export async function* decodeGeminiSse(body, signal) {
 
 export function createGemini({ apiKey, model, fetchImpl = fetch }) {
   if (!/^gemini-[a-z0-9.-]+$/.test(model)) throw new Error('invalid GEMINI_MODEL');
-  return async function* respond(history, signal) {
+  return async function* respond(history, signal, language) {
+    const instruction = language === 'en-US' ? 'Reply only in English this turn.'
+      : language === 'vi-VN' ? 'Lượt này chỉ trả lời bằng tiếng Việt.' : '';
     const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse';
     const requestInit = {
       method: 'POST', signal, headers: {
         'content-type': 'application/json', 'x-goog-api-key': apiKey,
       }, body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM }] },
+        systemInstruction: { parts: [{ text: SYSTEM + ' ' + instruction }] },
         contents: history.map(({ role, text }) => ({ role, parts: [{ text }] })),
         generationConfig: { temperature: 0.7, maxOutputTokens: 512 },
       }),
