@@ -42,6 +42,7 @@ function buildContext(history, userText) {
 export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, idleMs = 12000, slowAcknowledgmentMs = 0, onError, onTiming, clock = () => performance.now() }) {
   let ready = false, closed = false, ending = false, turns = 0, active = null;
   let language = 'vi-VN', slowTimer, timing, clientEndAt, activeNarrativeStarted = false;
+  let partialCount = 0, longestPartial = 0;
   const reportTiming = (event, value) => { try { onTiming?.(event, value); } catch { /* metrics never disrupt the call */ } };
   let history = [], activeContext;
   let timer, phase, callerSpeaking = false, farewellSpeaking = false;
@@ -145,8 +146,17 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, id
       if (phase && !callerSpeaking) schedule(idleMs);
       return interrupt(message.utteranceUntilInterrupt);
     }
-    if (message.type !== 'prompt' || message.last === false || typeof message.voicePrompt !== 'string') return;
+    if (message.type !== 'prompt' || typeof message.voicePrompt !== 'string') return;
     const text = message.voicePrompt.trim().slice(0, 1000);
+    if (message.last === false || message.turnState === 'start' || message.turnState === 'interim') {
+      if (text) { partialCount = Math.min(100,partialCount + 1); longestPartial = Math.max(longestPartial,text.length); }
+      return; // NEVER send partial/eager text to model, booking writes, or story state.
+    }
+    const stats = { turn: turns + 1, partialCount, longestPartial, finalChars:text.length,
+      finalWords:text ? text.split(/\s+/).length : 0 };
+    partialCount = longestPartial = 0;
+    reportTiming('stt_final', stats);
+    // Empty finals can be echo/noise. Never replay or confirm from a partial.
     if (!text) return;
     callerSpeaking = false;
     clearWait();

@@ -12,8 +12,8 @@ The greeting starts in Vietnamese. The English invitation uses a separate text m
 
 | Detected language | Reply language | Default Google voice |
 | --- | --- | --- |
-| `vi` | Vietnamese (`vi-VN`) | `vi-VN-Wavenet-A` |
-| `en` | US English (`en-US`) | `en-US-Wavenet-F` |
+| `vi` | Vietnamese (`vi-VN`) | `vi-VN-Chirp3-HD-Leda` |
+| `en` | US English (`en-US`) | `en-US-Chirp3-HD-Leda` |
 
 The server reads [Twilio's `prompt.lang` field](https://www.twilio.com/docs/voice/conversationrelay/websocket-messages#prompt-message) on each final utterance, prioritizing clear Vietnamese or English transcript evidence over a wrong tag. Gemini also reports the caller language, and a numeric answer keeps the previous voice. On a switch, a [language message](https://www.twilio.com/docs/voice/conversationrelay/dynamic-configuration#switch-languages) changes only `ttsLanguage`. Gemini continues the same story in the selected language. The latest scene, item labels and choices are bilingual, so repeating a scene or checking items does not require another model call.
 
@@ -36,7 +36,7 @@ Use the [Vercel deployment and judge-call checklist](DEPLOY-VERCEL.md) for the c
 4. Follow [Conversation Relay onboarding](https://www.twilio.com/docs/voice/conversationrelay/onboarding). For a standalone host, configure a separate test number or TwiML App to **POST https://YOUR_HOST/twilio/voice**. The webhook supplies `wss://YOUR_HOST/twilio/relay`.
 5. Dial from a separate phone. Before relying on the number for judging, use a second phone that you have not pre-verified with Twilio to prove the judge path works. Twilio [restricts inbound callers on trial accounts](https://www.twilio.com/docs/api/errors/21264). Keep the number, hosting and both service balances active through the judging period.
 
-For Vietnamese dialogue Ly Ly calls herself “em” and addresses the caller as “quý khách” without guessing gender. The default end-of-speech timeout is 850 ms, subject to deployment configuration. Local repeat, hint, inventory, replay, thanks and farewell do not require a model call. If Gemini takes over 1.3 seconds after a final transcript, a single interruptible neutral acknowledgment is sent while the scene is being prepared. It is not a clue, choice or state change. Timing telemetry separates acknowledgment, actual scene output and playback. If the caller interrupts a committed scene before hearing a clue, they may ask to repeat the choices in either language without generating a different scene.
+For Vietnamese dialogue Ly Ly calls herself “em” and addresses the caller as “quý khách” without guessing gender. The default recognition profile uses ConversationRelay Turn Detection with 500 ms minimum silence and 1500 ms uncertainty fallback. Unfinalized prompts are diagnostic-only; actual response timing varies. Local repeat, hint, inventory, replay, thanks and farewell do not require a model call. The storytelling path does not speak automatic thinking fillers; it returns a coherent longer passage and only then offers choices. Timing telemetry separates acknowledgment, actual scene output and playback. If the caller interrupts a committed scene before hearing a clue, they may ask to repeat the choices in either language without generating a different scene.
 
 The defaults cap each call at three minutes and 18 user turns, allow three simultaneous calls per server instance, and give each model request nine seconds. These are per-instance protections, not billing limits. A hung or empty answer receives a brief spoken fallback. For a signature error, check the exact public URL, account token and proxy configuration; do not disable signature validation. The host must pass the full real-call test before submission.
 

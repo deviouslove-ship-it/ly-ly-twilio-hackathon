@@ -263,7 +263,7 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   assert.match(relayTag, /speechModel="nova-3-general"/);
   assert.match(relayTag, /ttsLanguage="vi-VN"/);
   assert.match(relayTag, /ttsProvider="Google"/);
-  assert.match(relayTag, /voice="vi-VN-Wavenet-A"/);
+  assert.match(relayTag, /voice="vi-VN-Chirp3-HD-Leda"/);
   assert.match(relayTag, /hints="[^"]*kể chuyện[^"]*lựa chọn[^"]*tell a story/);
   assert.doesNotMatch(relayTag, /\slanguage=/);
   assert.match(twiml, /welcomeGreeting="Xin chào quý khách[^"]*chủ đề[^"]*câu chuyện mới/);
@@ -272,7 +272,7 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   const languages = twiml.match(/<Language\s[^>]+>/g);
   assert.equal(languages.length, 2);
   for (const [code, voice] of [
-    ['vi-VN', 'vi-VN-Wavenet-A'], ['en-US', 'en-US-Wavenet-F'],
+    ['vi-VN', 'vi-VN-Chirp3-HD-Leda'], ['en-US', 'en-US-Chirp3-HD-Leda'],
   ]) {
     const tag = languages.find(tag => tag.includes('code="' + code + '"'));
     assert.doesNotMatch(tag, /transcriptionProvider=|speechModel=|transcriptionLanguage=/);
@@ -280,10 +280,15 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
     assert.match(tag, /ttsProvider="Google"/);
   }
   assert.match(twiml, /echoPromptFiltering="true"/);
-  assert.match(twiml, /partialPrompts="false"/);
+  assert.match(twiml, /partialPrompts="true"/);
   assert.match(twiml, /applicationReconnect="true"/);
-  assert.match(twiml, /speechTimeout="850"/);
-  assert.ok(!twiml.includes('reportInputDuringAgentSpeech="speech"'));
+  assert.match(twiml, /speechTimeout="1500"/);
+  assert.match(twiml, /turnDetection="true"/);
+  assert.match(twiml, /turnMinSilence="500"/);
+  assert.match(twiml, /eotThreshold="0.85"/);
+  assert.match(twiml, /includeInPrompt="turn-state"/);
+  assert.match(twiml, /partialPromptOnHangup="false"/);
+  assert.match(twiml, /reportInputDuringAgentSpeech="none"/);
   assert.ok(twiml.includes('wss://lyly.example.com' + relay));
   const wrongPath = twilio.getExpectedTwilioSignature(authToken, origin + '/wrong', params);
   assert.equal((await fetch(local + webhook, { method: 'POST', body, headers: {
@@ -396,7 +401,16 @@ test('trims pasted env credentials and treats blank optional vars as defaults', 
   assert.equal(cfg.callMs, 180_000);
   assert.equal(cfg.maxCalls, 3);
   assert.equal(cfg.maxTurns, 18);
-  assert.equal(cfg.speechTimeout, '850');
+  assert.equal(cfg.speechTimeout, '1500');
+  assert.equal(cfg.turnDetection,true);
+  assert.equal(cfg.ttsVoice,'vi-VN-Chirp3-HD-Leda');
+  assert.equal(cfg.englishVoice,'en-US-Chirp3-HD-Leda');
+  assert.equal(vercelSettings({ ...fakeVercelEnv,TTS_VOICE:'vi-VN-Wavenet-A' }).ttsVoice,'vi-VN-Chirp3-HD-Leda');
+  assert.equal(vercelSettings({ ...fakeVercelEnv,TTS_VOICE_PROFILE:'legacy' }).ttsVoice,'vi-VN-Wavenet-A');
+  assert.equal(vercelSettings({ ...fakeVercelEnv,TTS_VOICE_PROFILE:'legacy' }).englishVoice,'en-US-Wavenet-F');
+  assert.throws(()=>vercelSettings({...fakeVercelEnv,TTS_VOICE_PROFILE:'unsupported'}),/invalid TTS_VOICE_PROFILE/);
+  assert.equal(vercelSettings({ ...fakeVercelEnv,SPEECH_TIMEOUT_MS:'850' }).speechTimeout,'1200');
+  assert.equal(vercelSettings({ ...fakeVercelEnv,SPEECH_TIMEOUT_MS:'850',STT_TURN_DETECTION:'false' }).speechTimeout,'850');
   assert.equal(vercelSettings({ ...fakeVercelEnv, SPEECH_TIMEOUT_MS: 'auto' }).speechTimeout, 'auto');
   assert.equal(vercelSettings({ ...fakeVercelEnv, SPEECH_TIMEOUT_MS: '1200' }).speechTimeout, '1200');
   assert.throws(() => vercelSettings({ ...fakeVercelEnv, SPEECH_TIMEOUT_MS: '200' }));
@@ -490,4 +504,22 @@ test('terminates unresponsive zombie WebSockets on missed pong and aborts stalle
   await assert.rejects(async () => {
     for await (const _ of decodeGeminiSse(stalled, abort.signal)) { /* noop */ }
   });
+});
+
+test('only the finalized storyteller turn reaches the model; partial and empty finals are diagnostic only',async()=>{
+  const calls=[],out=[],metrics=[];
+  const s=createSession({send:m=>out.push(m),onTiming:(event,data)=>metrics.push([event,data]),respond:async function*(history){calls.push(history.at(-1).text); yield 'Câu chuyện đi tiếp.';}});
+  await startCall(s,out);
+  await s.onMessage({...prompt('Ly Ly hôm nay'),last:false,turnState:'start',lang:'vi'});
+  await s.onMessage({...prompt('anh muốn hóa thân'),last:false,turnState:'interim',lang:'vi'});
+  assert.equal(calls.length,0);assert.equal(out.length,0);
+  await s.onMessage({...prompt('Ly Ly hôm nay anh muốn hóa thân thành chim'),last:true,turnState:'end',lang:'vi'});
+  assert.deepEqual(calls,['Ly Ly hôm nay anh muốn hóa thân thành chim']);
+  const stat=metrics.find(([e])=>e==='stt_final')[1];
+  assert.equal(stat.partialCount,2);assert.ok(stat.finalChars>stat.longestPartial);
+  assert.doesNotMatch(JSON.stringify(stat),/hóa thân|chim/);
+  await s.onMessage({...prompt('kể tiếp'),last:false,turnState:'interim',lang:'vi'});
+  await s.onMessage({...prompt(''),last:true,turnState:'end',lang:'vi'});
+  assert.equal(calls.length,1);assert.equal(out.filter(x=>x.type==='text').length,1);
+  s.close();
 });

@@ -13,7 +13,7 @@ The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hac
 | `TWILIO_AUTH_TOKEN` | Auth token for the Twilio account/subaccount that owns the demo number. Never commit or paste the token into a public place. |
 | `GEMINI_API_KEY` | A separate Gemini key for the demo; set budget controls separately from the home project. |
 | `GEMINI_MODEL` | Optional; defaults to `gemini-3.5-flash-lite`. Change only after checking model access and streaming compatibility. |
-| `TTS_VOICE` | Optional Vietnamese Google voice, default `vi-VN-Wavenet-A`. English uses `en-US-Wavenet-F`. |
+| `TTS_VOICE_PROFILE` | Default `leda`: `vi-VN-Chirp3-HD-Leda`, `en-US-Chirp3-HD-Leda`. Set `legacy` to roll back WaveNet; use `custom` to activate optional `TTS_VOICE` and `TTS_EN_VOICE`. |
 | `SPEECH_TIMEOUT_MS` | Optional end-of-speech timeout for both languages. Defaults to 1000 ms. Accepts 600–5000 or `auto`. |
 | `MAX_CALL_SECONDS` | Optional; defaults to 180. The Vercel adapter accepts 30–210; the relay Function gets 240 seconds including cleanup. |
 | `MAX_CONCURRENT_CALLS`, `MAX_TURNS` | Optional; defaults are 3 concurrent sockets per instance and 18 user turns per call. These are not billing limits. |
