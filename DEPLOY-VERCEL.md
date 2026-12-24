@@ -28,7 +28,7 @@ npm test
 npm run check:vercel -- https://ly-ly-twilio-hackathon.vercel.app
 ```
 
-The smoke check expects `GET /api/healthz` to return 200 with configuration present (the open-story release has header `X-LyLy-Release: npc-open-story-20261224`) and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
+The smoke check expects `GET /api/healthz` to return 200 with configuration present (the open-story release has header `X-LyLy-Release: npc-fast-polite-20261224`) and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. The health header `X-LyLy-Speech-Timeout-Ms` reports the effective non-secret endpointing setting. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Server logs contain numeric `first_text`, `reply_ready` and `first_playback` timing events; distinguish the first neutral acknowledgment from the actual scene response. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
 
 ## 3. Verify the existing Twilio connection
 

@@ -216,7 +216,7 @@ test('production socket path invokes the real adventure responder and receives d
 test('clear caller language wins over both wrong STT and wrong model language', async () => {
   const a = harness(async () => proposal({ language: 'en', initial: arc('Truyện hay','Đi tìm bạn') }));
   await a.start();
-  assert.match(await a.say('Kể chuyện phiêu lưu đi', 'en'), /Truyện hay.*Bạn chọn/);
+  assert.match(await a.say('Kể chuyện phiêu lưu đi', 'en'), /Truyện hay.*Quý khách chọn/);
   a.close();
 });
 test('invalid or empty choices and duplicate inventory deltas fail closed', async () => {
@@ -246,4 +246,67 @@ test('initial numbered choice uses the greeting as an optional prompt, not an in
   assert.match(observed.world.currentChoices[0].en,/magic door/);
   assert.equal(observed.world.step,0);
   a.close();
+});
+
+test('committed but unheard scene can be repeated in Vietnamese without new generation', async () => {
+  let calls=0;
+  const a=harness(async () => {
+    calls++;
+    return proposal({initial:arc('Ga tàu bí ẩn','Tìm manh mối'),language:'en',
+      narration:pair('Bạn thấy một tấm vé bạc sau cửa.','You find a silver ticket behind the door.'),
+      gain:[{id:'ticket',label:pair('vé bạc','silver ticket')}],
+      choices:[pair('xem vé bạc','inspect the ticket'),pair('gọi mèo Ly Ly','call Ly Ly')]});
+  });
+  await a.start();
+  assert.match(await a.say('an English mystery','en'),/silver ticket/);
+  await a.s.onMessage({type:'interrupt',utteranceUntilInterrupt:'A mysterious station'});
+  assert.match(await a.say('Nhắc lại lựa chọn','en'),/Quý khách thấy một tấm vé bạc.*Quý khách chọn.*xem vé bạc/);
+  assert.equal(calls,1);
+  assert.match(await a.say('kiểm tra túi đồ','vi'),/vé bạc/);
+  a.close();
+});
+
+test('slow scene acknowledgment is not a clue; next actual response and playback are timed separately',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const out=[], metrics=[];let resolve;let clock=0;
+  const gate=new Promise(r=>{resolve=r});
+  const resp=createAdventureResponder({interpret:async ()=>{await gate;return proposal({initial:arc('Chuyến đi','Tìm bạn')});}});
+  const s=createSession({send:m=>out.push(m),respond:resp,clock:()=>clock,slowAcknowledgmentMs:1300,onTiming:(e,v)=>metrics.push([e,v])});
+  await s.onMessage({type:'setup',callSid:'CA123'});out.length=0;
+  await s.onMessage({type:'info',name:'clientSpeaking',value:false});
+  clock=850;const turn=s.onMessage({type:'prompt',last:true,voicePrompt:'kể chuyện trinh thám',lang:'vi'});
+  await Promise.resolve();clock+=1299;t.mock.timers.tick(1299);
+  assert.equal(out.filter(x=>x.type==='text').length,0);
+  clock++;t.mock.timers.tick(1);
+  assert.match(out.at(-1).token,/để em nghĩ/);assert.equal(out.at(-1).last,false);
+  await s.onMessage({type:'info',name:'agentSpeaking',value:true});
+  clock+=400;resolve();await turn;
+  assert.match(out.at(-1).token,/Chuyến đi.*Quý khách chọn/);
+  assert.equal(out.at(-1).last,true);
+  assert.equal(metrics.filter(([e])=>e==='reply_ready').at(-1)[1].promptToReplyMs,1700);
+  assert.equal(metrics.filter(([e])=>e==='first_playback').at(-1)[1].endOfSpeechToPlaybackMs,2150);
+  s.close();
+});
+
+test('interrupting the acknowledgment discards a late model scene without fake clue or wrong state', async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let release, seen;
+  const gate=new Promise(r=>{release=r});
+  const resp=createAdventureResponder({interpret:async(text,signal,ctx)=>{
+    if(text==='old idea'){await gate;return proposal({initial:arc('Cũ','Sai'),gain:[key]});}
+    seen=ctx.world;
+    return proposal({initial:arc('Mới','Chọn khác')});
+  }});
+  const out=[],s=createSession({respond:resp,send:m=>out.push(m),slowAcknowledgmentMs:1300});
+  await s.onMessage({type:'setup',callSid:'CA123'});out.length=0;
+  const old=s.onMessage({type:'prompt',last:true,voicePrompt:'old idea',lang:'en'});
+  await Promise.resolve();t.mock.timers.tick(1300);
+  assert.match(out.at(-1).token,/think for a moment/);
+  await s.onMessage({type:'interrupt',utteranceUntilInterrupt:'Let me think'});
+  await s.onMessage({type:'prompt',last:true,voicePrompt:'ý mới',lang:'vi'});
+  release();await old;
+  assert.equal(seen.step,0);assert.deepEqual(seen.inventory,{});
+  assert.match(out.at(-1).token,/Mới/);
+  assert.ok(!out.some(x=>String(x.token).includes('Cũ')));
+  s.close();
 });

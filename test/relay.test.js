@@ -265,7 +265,7 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   assert.match(relayTag, /voice="vi-VN-Wavenet-A"/);
   assert.match(relayTag, /hints="[^"]*cánh cửa phép thuật[^"]*bánh[^"]*the door[^"]*the bread/);
   assert.doesNotMatch(relayTag, /\slanguage=/);
-  assert.match(twiml, /welcomeGreeting="Xin chào[^"]*cánh cửa phép thuật[^"]*mùi bánh mới nướng/);
+  assert.match(twiml, /welcomeGreeting="Xin chào quý khách[^"]*cánh cửa phép thuật[^"]*mùi bánh mới nướng/);
   assert.match(twiml, /welcomeGreetingInterruptible="speech"/);
   assert.match(twiml, /interruptible="speech"/);
   const languages = twiml.match(/<Language\s[^>]+>/g);
@@ -281,7 +281,7 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   assert.match(twiml, /echoPromptFiltering="true"/);
   assert.match(twiml, /partialPrompts="false"/);
   assert.match(twiml, /applicationReconnect="true"/);
-  assert.match(twiml, /speechTimeout="1000"/);
+  assert.match(twiml, /speechTimeout="850"/);
   assert.ok(!twiml.includes('reportInputDuringAgentSpeech="speech"'));
   assert.ok(twiml.includes('wss://lyly.example.com' + relay));
   const wrongPath = twilio.getExpectedTwilioSignature(authToken, origin + '/wrong', params);
@@ -392,7 +392,7 @@ test('trims pasted env credentials and treats blank optional vars as defaults', 
   assert.equal(cfg.callMs, 180_000);
   assert.equal(cfg.maxCalls, 3);
   assert.equal(cfg.maxTurns, 18);
-  assert.equal(cfg.speechTimeout, '1000');
+  assert.equal(cfg.speechTimeout, '850');
   assert.equal(vercelSettings({ ...fakeVercelEnv, SPEECH_TIMEOUT_MS: 'auto' }).speechTimeout, 'auto');
   assert.equal(vercelSettings({ ...fakeVercelEnv, SPEECH_TIMEOUT_MS: '1200' }).speechTimeout, '1200');
   assert.throws(() => vercelSettings({ ...fakeVercelEnv, SPEECH_TIMEOUT_MS: '200' }));

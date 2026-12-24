@@ -23,7 +23,7 @@ function localAction(text, choices) {
     restart: /^(?:replay|start over|start again|play again|restart|choi lai|bat dau lai|ke lai tu dau)$/,
     hint: /^(?:hint|a hint|give me a hint|goi y|cho em goi y|goi y di|giup em voi)$/,
     inventory: /^(?:inventory|what do we have|vat pham|minh co gi|co gi roi|kiem tra tui do)$/,
-    repeat: /^(?:repeat|say that again|nhac lai|noi lai di|what are the choices)$/,
+    repeat: /^(?:repeat|say that again|nhac lai(?: lua chon)?|noi lai di|noi lai lua chon|doc lai lua chon|what are the choices|repeat(?: the)? choices|what choices)$/,
     help: /^(?:help|how do i play|lam sao choi|huong dan|choi the nao)$/,
     thanks: /^(?:thank you|thanks|cam on|cam on ly ly|cam on em|thank you ly ly)$/,
     goodbye: /^(?:(?:cam on(?: ly ly| em)?(?: nhieu)? )?(?:anh di day|toi di day|em di day|tam biet(?: ly ly| em)?(?: nhe| nha| a)?|chuc(?: ly ly| em| ban)? (?:ngu ngon|mot ngay tot lanh|mot ngay vui ve|vui ve))|(?:thanks|thank you)(?: ly ly)? (?:bye|goodbye|i have to go|see you(?: later)?)|bye|goodbye|see you|see you later|good night|have a nice day|have a lovely day|ket thuc|dung lai|cup may)$/,
@@ -93,13 +93,20 @@ export function validateTransition(world, proposal) {
     scene: { location, narration, hint, choices } };
 }
 
+// Only normalize clearly direct, sentence-initial second-person forms in
+// generated speech. Preserve quoted character dialogue and proper names.
+function voiceText(text, lang) {
+  if (lang !== 'vi') return text;
+  return text.replace(/(^|[.!?] +)(?:Bạn|Anh|Chị)(?= (?:hãy|thấy|nghe|bước|nhìn|chọn|có|muốn|đang|đi|quay|nhặt|cầm|gặp|nhận|đã|sẽ|không|theo|mở)(?![\p{L}\p{M}]))/gu, '$1Quý khách');
+}
+
 function choicesText(w, lang) {
   if (!w.scene) return lang === 'en'
     ? ' What story shall we explore? Pick the magic door, the smell of bread, or invent a different adventure.'
-    : ' Bạn muốn khám phá chuyện gì? Mở cửa phép thuật, theo mùi bánh, hoặc nghĩ ra một chuyến phiêu lưu khác nhé.';
+    : ' Quý khách muốn khám phá chuyện gì? Mở cửa phép thuật, theo mùi bánh, hoặc nghĩ ra một chuyến phiêu lưu khác nhé.';
   if (w.status !== 'ongoing') return lang === 'en' ? ' Shall we play a new story or say goodbye?' : ' Mình chơi một truyện mới hay tạm biệt nhé?';
-  return (lang === 'en' ? ' Choose: ' : ' Bạn chọn: ') + w.scene.choices.map((c, i) => (i + 1) + '. ' + c[lang]).join('; ') +
-    (lang === 'en' ? '. Or tell me your own idea.' : '. Hoặc bạn có thể nghĩ cách khác.');
+  return (lang === 'en' ? ' Choose: ' : ' Quý khách chọn: ') + w.scene.choices.map((c, i) => (i + 1) + '. ' + voiceText(c[lang], lang)).join('; ') +
+    (lang === 'en' ? '. Or tell me your own idea.' : '. Hoặc quý khách có thể nghĩ cách khác.');
 }
 
 function inventoryText(w, lang) {
@@ -147,7 +154,7 @@ export function createAdventureResponder({ interpret }) {
     if (intent === 'retreat') {
       if (!w.scene) { yield prompt(say('Mình chưa bắt đầu chuyến đi nào.', 'We have not started an adventure yet.')); return; }
       w = { ...w, status: 'loss', offTopic: 0 };
-      yield prompt(say('Mình rời cuộc phiêu lưu an toàn. Em sẽ ở đây khi bạn muốn thử lại!', 'We leave the adventure safely. I will be here if you want another go!')); return;
+      yield prompt(say('Mình rời cuộc phiêu lưu an toàn. Em sẽ ở đây khi quý khách muốn thử lại!', 'We leave the adventure safely. I will be here if you want another go!')); return;
     }
     if (intent === 'advance') {
       if (w.status !== 'ongoing') { yield prompt(say('Câu chuyện này đã kết thúc.', 'This story is complete.')); return; }
@@ -157,7 +164,7 @@ export function createAdventureResponder({ interpret }) {
         w = next;
         const opening = w.step === 1 ? w.title[lang] + '. ' : '';
         const ending = w.status === 'win' ? say(' Chiến thắng!',' Victory!') : w.status === 'loss' ? say(' Chuyến đi đã kết thúc.',' The adventure has ended.') : '';
-        yield prompt(opening + w.scene.narration[lang] + ending);
+        yield prompt(opening + voiceText(w.scene.narration[lang], lang) + ending);
         return;
       } catch (error) {
         signal.throwIfAborted();
@@ -169,22 +176,22 @@ export function createAdventureResponder({ interpret }) {
       if (intent !== 'unclear') w.offTopic++;
       if (w.offTopic >= 3) { yield { goodbye: true }; return; }
       const reply = intent === 'unclear'
-        ? say('Râu mèo em chưa nghe rõ, mình thử nói lại nhé.', 'My whiskers missed that. Could you say it again?')
+        ? say('Râu mèo em chưa nghe rõ, quý khách thử nói lại nhé ạ.', 'My whiskers missed that. Could you say it again?')
         : intent === 'abuse'
-          ? say('Mình chơi lịch sự nhé, bạn.', 'Let’s keep our adventure friendly.')
+          ? say('Em mong quý khách giữ cuộc trò chuyện lịch sự nhé ạ.', 'Let’s keep our adventure friendly.')
           : intent === 'smalltalk'
-            ? say('Meo! Em rất vui được trò chuyện với bạn.', 'Meow! I’m happy to chat with you.')
+            ? say('Meo! Em rất vui được trò chuyện với quý khách.', 'Meow! I’m happy to chat with you.')
             : say('Em sẽ giữ vai mèo Ly Ly, mình quay lại câu chuyện nhé.', 'I am Ly Ly the storytelling cat. Let’s return to our story.');
-      yield prompt(reply + (w.offTopic === 2 ? say(' Nếu bạn muốn nghỉ, mình có thể tạm biệt nhau.', ' If you want a break, we can say goodbye.') : ''));
+      yield prompt(reply + (w.offTopic === 2 ? say(' Nếu quý khách muốn nghỉ, mình có thể tạm biệt nhau.', ' If you want a break, we can say goodbye.') : ''));
       return;
     }
     w.offTopic = 0;
-    if (intent === 'thanks') { yield prompt(say('Meo, có gì đâu! Em rất vui được chơi cùng bạn.', 'Meow, you are welcome! I’m happy to play with you.')); return; }
+    if (intent === 'thanks') { yield prompt(say('Meo, có gì đâu! Em rất vui được chơi cùng quý khách.', 'Meow, you are welcome! I’m happy to play with you.')); return; }
     if (intent === 'inventory') { yield prompt(inventoryText(w, lang)); return; }
     if (intent === 'hint') {
-      yield prompt(w.scene?.hint?.[lang] ?? say('Bạn có thể chọn thể loại, nhân vật hoặc bối cảnh yêu thích.', 'You can choose your favourite genre, characters, or setting.')); return;
+      yield prompt(w.scene?.hint?.[lang] ? voiceText(w.scene.hint[lang], lang) : say('Quý khách có thể chọn thể loại, nhân vật hoặc bối cảnh yêu thích.', 'You can choose your favourite genre, characters, or setting.')); return;
     }
-    if (intent === 'help') { yield prompt(say('Bạn có thể nói số thứ tự hoặc nghĩ hành động riêng. Hỏi gợi ý, kiểm tra túi đồ, nhắc lại, chơi lại hoặc tạm biệt bất cứ lúc nào.', 'Say a choice number or invent an action. Ask for a hint, inventory, repeat, restart or goodbye at any time.')); return; }
-    yield prompt(w.scene?.narration[lang] ?? say('Em đang chờ câu chuyện của bạn.', 'I’m waiting for your story.'));
+    if (intent === 'help') { yield prompt(say('Quý khách có thể nói số thứ tự hoặc nghĩ hành động riêng. Hỏi gợi ý, kiểm tra túi đồ, nhắc lại, chơi lại hoặc tạm biệt bất cứ lúc nào.', 'Say a choice number or invent an action. Ask for a hint, inventory, repeat, restart or goodbye at any time.')); return; }
+    yield prompt(w.scene?.narration[lang] ? voiceText(w.scene.narration[lang], lang) : say('Em đang chờ câu chuyện của quý khách.', 'I’m waiting for your story.'));
   };
 }

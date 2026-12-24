@@ -8,13 +8,13 @@ import { createSession } from './session.js';
 
 const WEBHOOK = '/twilio/voice';
 const RELAY = '/twilio/relay';
-const GREETING = 'Xin chào, em là mèo Ly Ly! Mình mở cánh cửa phép thuật, theo mùi bánh mới nướng, hoặc chọn câu chuyện khác nhé?';
+const GREETING = 'Xin chào quý khách, em là mèo Ly Ly! Quý khách muốn mở cánh cửa phép thuật, theo mùi bánh mới nướng, hoặc chọn câu chuyện khác nhé?';
 const DEFAULT_TTS_VOICE = 'vi-VN-Wavenet-A';
-const DEFAULT_SPEECH_TIMEOUT = '1000';
+const DEFAULT_SPEECH_TIMEOUT = '850';
 const SPEECH_HINTS = [
   'Ly Ly', 'cánh cửa phép thuật', 'cánh cửa', 'mùi bánh mới nướng', 'bánh', 'đi tìm bánh',
   'cái đầu tiên', 'cái thứ hai', 'khoan', 'dừng lại', 'kể tiếp', 'tạm biệt',
-  'magic door', 'mặt trăng', 'ấn mặt trăng', 'chú chuột', 'mẩu bánh sao', 'lò bí mật', 'chơi lại', 'gợi ý', 'túi đồ', 'the door', 'freshly baked bread', 'the bread', 'the first one', 'the second one',
+  'magic door', 'câu chuyện mới', 'thám hiểm', 'trinh thám', 'nhắc lại lựa chọn', 'chọn số', 'chơi lại', 'gợi ý', 'túi đồ', 'the door', 'freshly baked bread', 'the bread', 'the first one', 'the second one',
   'wait', 'stop', 'keep going', 'goodbye',
 ].join(', ');
 
@@ -168,7 +168,9 @@ export function createLyLyServer(config, respond) {
     const pingMs = config.pingMs ?? 20_000;
     let alive = true;
     ws.on('pong', () => { alive = true; });
-    const session = createSession({ respond: respond ?? createAdventureResponder({ interpret }), maxTurns: config.maxTurns, send(message) {
+    const session = createSession({ respond: respond ?? createAdventureResponder({ interpret }), maxTurns: config.maxTurns, onTiming(event, ms) {
+      console.info('[ly-ly-npc-timing]', event, JSON.stringify(ms));
+    }, send(message) {
       if (ws.readyState === WebSocket.OPEN) {
         try { ws.send(JSON.stringify(message)); } catch { ws.terminate(); }
       }

@@ -1,14 +1,16 @@
 const ENGLISH_GREETING = 'Hi, I’m Ly Ly! Open the magic door, follow the smell of freshly baked bread, or invent another story. Choose in English or Vietnamese.';
 const MESSAGES = {
   'vi-VN': {
-    fallback: 'Em chưa nghĩ ra đoạn tiếp theo. Mình thử nói lại một lần nhé.',
+    fallback: 'Dạ, em chưa nghe rõ. Quý khách thử nói lại giúp em nhé ạ.',
+    wait: 'Dạ, để em nghĩ một chút ạ. ',
     pause: ' Em xin dừng đoạn này ở đây nhé.',
-    goodbye: 'Hết giờ kể chuyện rồi, hẹn gặp lại bạn lần sau nhé!',
-    farewell: 'Meo! Cảm ơn bạn đã cùng em phiêu lưu. Chúc bạn một ngày vui, hẹn gặp lại nhé!',
-    reminder: 'Bạn còn ở đó không ạ? Mình tiếp tục phiêu lưu hay nghỉ nhé?',
+    goodbye: 'Hết giờ kể chuyện rồi ạ, em hẹn gặp lại quý khách!',
+    farewell: 'Meo! Cảm ơn quý khách đã cùng em phiêu lưu. Em chúc quý khách một ngày vui, hẹn gặp lại nhé ạ!',
+    reminder: 'Quý khách còn ở đó không ạ? Em chờ quý khách tiếp tục hay mình tạm nghỉ nhé?',
   },
   'en-US': {
     fallback: 'My whiskers missed that. Could you say it again?',
+    wait: 'Let me think for a moment. ',
     pause: ' Let’s pause the story here.',
     goodbye: 'Story time is up. See you next time!',
     farewell: 'Meow! Thanks for adventuring with me. Have a lovely day, and see you next time!',
@@ -59,9 +61,10 @@ function buildContext(history, userText) {
   return [...recent, { role: 'user', text: userText }];
 }
 
-export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idleMs = 12000, onError }) {
+export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idleMs = 12000, slowAcknowledgmentMs = 1300, onError, onTiming, clock = () => performance.now() }) {
   let ready = false, closed = false, ending = false, turns = 0, active = null;
-  let language = 'vi-VN';
+  let language = 'vi-VN', slowTimer, timing, clientEndAt, activeNarrativeStarted = false;
+  const reportTiming = (event, value) => { try { onTiming?.(event, value); } catch { /* metrics never disrupt the call */ } };
   let history = [], activeContext;
   let timer, phase, callerSpeaking = false, farewellSpeaking = false;
   const logError = onError ?? ((code, detail) => {
@@ -69,13 +72,14 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idl
   });
   const emit = (token, last) => send({ type: 'text', token, last, interruptible: true });
   function interrupt(heard) {
+    clearTimeout(slowTimer); slowTimer = undefined; timing = undefined;
     if (active) {
       active.abort();
       active = null;
-      if (activeContext && typeof heard === 'string' && heard.trim()) {
+      if (activeNarrativeStarted && activeContext && typeof heard === 'string' && heard.trim()) {
         history = [...activeContext, { role: 'model', text: heard.trim().slice(0, 900) }];
       }
-      activeContext = undefined;
+      activeContext = undefined; activeNarrativeStarted = false;
     } else if (history.at(-1)?.role === 'model') {
       if (typeof heard === 'string' && heard.trim()) history.at(-1).text = heard.trim().slice(0, 900);
       else history = history.slice(0, -2);
@@ -136,8 +140,16 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idl
       if (!speaking && !stopped) return;
       if (message.name === 'clientSpeaking' && phase !== 'goodbye') {
         callerSpeaking = speaking;
+        if (speaking) clientEndAt = undefined;
+        else clientEndAt = clock();
         if (speaking) clearTimeout(timer);
         else if (phase) schedule(idleMs);
+      }
+      if (message.name === 'agentSpeaking' && speaking && timing?.firstTextAt != null && !timing.firstPlayback) {
+        timing.firstPlayback = true;
+        const now = clock();
+        reportTiming('first_playback', { turn: timing.turn, promptToPlaybackMs: Math.round(now - timing.started),
+          ...(timing.clientEnd != null ? { endOfSpeechToPlaybackMs: Math.round(now - timing.clientEnd) } : {}) });
       }
       if (message.name === 'agentSpeaking' && phase) {
         if (speaking) {
@@ -177,25 +189,50 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idl
     if (STOP.test(text)) { useVoice(); return goodbye(); }
     if (turns >= maxTurns) { useVoice(); return goodbye(MESSAGES[language].goodbye); }
     turns++;
+    const started = clock(), end = clientEndAt;
+    clientEndAt = undefined;
+    const record = { turn: turns, started, ...(end != null && started >= end && started - end <= 10000 ? {clientEnd: end} : {}) };
+    timing = record;
     const owner = new AbortController();
     const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(turnMs)]);
     active = owner;
     const context = buildContext(history, text);
-    activeContext = context;
-    let pending = '', sent = '';
+    activeContext = context; activeNarrativeStarted = false;
+    let pending = '', sent = '', acknowledged = false;
     const current = () => active === owner && !closed;
+    function firstText() {
+      if (record.firstTextAt != null) return;
+      record.firstTextAt = clock();
+      reportTiming('first_text', { turn: record.turn, promptToFirstTextMs: Math.round(record.firstTextAt - record.started), acknowledgment: acknowledged });
+    }
+    const holdTimer = slowAcknowledgmentMs > 0 ? setTimeout(() => {
+      if (!current() || signal.aborted || pending || sent) return;
+      acknowledged = true; useVoice(); firstText();
+      // The acknowledgment is not a scene, action or clue; it never changes the world.
+      emit(MESSAGES[language].wait, false);
+    }, slowAcknowledgmentMs) : undefined;
+    holdTimer?.unref?.();
+    slowTimer = holdTimer;
+    const stopHold = () => {
+      clearTimeout(holdTimer);
+      if (slowTimer === holdTimer) slowTimer = undefined;
+    };
     try {
       for await (const rawPart of respond(context, signal, next, selectLanguage)) {
         if (!current()) return;
         signal.throwIfAborted();
-        if (rawPart?.goodbye) { useVoice(); return goodbye(); }
+        if (rawPart?.goodbye) { stopHold(); useVoice(); return goodbye(); }
         if (typeof rawPart !== 'string' || !rawPart) continue;
-        const part = cleanSpokenChunk(rawPart);
+        let part = cleanSpokenChunk(rawPart);
+        if (acknowledged && !sent && !pending && next === 'vi-VN') {
+          part = part.replace(/^Dạ,\s*/iu, '');
+          if (part) part = part[0].toUpperCase() + part.slice(1);
+        }
         if (!part) continue;
         if (!pending && !part.trim()) continue;
-        useVoice();
+        stopHold(); useVoice();
         if (pending) {
-          emit(pending, false);
+          activeNarrativeStarted = true; firstText(); emit(pending, false);
           sent += pending;
         }
         const remaining = Math.max(0, 900 - sent.length);
@@ -204,19 +241,23 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idl
       }
       if (!current()) return;
       if (!(sent + pending).trim()) throw new Error('empty');
-      useVoice();
+      stopHold(); useVoice();
       waitForSpeech('question');
+      activeNarrativeStarted = true; firstText();
+      reportTiming('reply_ready', { turn: record.turn, promptToReplyMs: Math.round(clock() - record.started), acknowledgment: acknowledged });
       emit(pending || ' ', true);
       history = [...context, { role: 'model', text: (sent + pending).trim() }];
     } catch (err) {
       if (!current()) return;
       const reason = signal.aborted ? 'timeout_or_cancel' : 'request_failed';
-      useVoice();
+      stopHold(); useVoice();
       logError('turn_fallback', reason);
       waitForSpeech('question');
+      firstText(); reportTiming('reply_fallback', {turn:record.turn,promptToReplyMs:Math.round(clock()-record.started)});
       emit(sent ? MESSAGES[language].pause : MESSAGES[language].fallback, true);
     } finally {
-      if (current()) { active = null; activeContext = undefined; }
+      stopHold();
+      if (current()) { active = null; activeContext = undefined; activeNarrativeStarted = false; }
     }
   }
   return {
