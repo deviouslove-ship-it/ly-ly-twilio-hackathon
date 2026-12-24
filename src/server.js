@@ -2,18 +2,19 @@ import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import twilio from 'twilio';
 import { WebSocket, WebSocketServer } from 'ws';
-import { createGemini } from './gemini.js';
+import { createAdventureInterpreter } from './gemini.js';
+import { createAdventureResponder } from './adventure.js';
 import { createSession } from './session.js';
 
 const WEBHOOK = '/twilio/voice';
 const RELAY = '/twilio/relay';
-const GREETING = 'Xin chào, em là mèo Ly Ly! Mình mở cánh cửa phép thuật hay theo mùi bánh mới nướng?';
+const GREETING = 'Xin chào, em là mèo Ly Ly! Mình mở cánh cửa phép thuật, theo mùi bánh mới nướng, hoặc chọn câu chuyện khác nhé?';
 const DEFAULT_TTS_VOICE = 'vi-VN-Wavenet-A';
 const DEFAULT_SPEECH_TIMEOUT = '1000';
 const SPEECH_HINTS = [
   'Ly Ly', 'cánh cửa phép thuật', 'cánh cửa', 'mùi bánh mới nướng', 'bánh', 'đi tìm bánh',
   'cái đầu tiên', 'cái thứ hai', 'khoan', 'dừng lại', 'kể tiếp', 'tạm biệt',
-  'magic door', 'the door', 'freshly baked bread', 'the bread', 'the first one', 'the second one',
+  'magic door', 'mặt trăng', 'ấn mặt trăng', 'chú chuột', 'mẩu bánh sao', 'lò bí mật', 'chơi lại', 'gợi ý', 'túi đồ', 'the door', 'freshly baked bread', 'the bread', 'the first one', 'the second one',
   'wait', 'stop', 'keep going', 'goodbye',
 ].join(', ');
 
@@ -58,7 +59,8 @@ export function settings(env) {
   };
 }
 
-export function createLyLyServer(config, respond = createGemini(config)) {
+export function createLyLyServer(config, respond) {
+  const interpret = respond ? null : createAdventureInterpreter(config);
   const webhookPath = config.webhookPath ?? WEBHOOK;
   const relayPath = config.relayPath ?? RELAY;
   const wsOrigin = config.origin.replace(/^https:/, 'wss:');
@@ -122,6 +124,7 @@ export function createLyLyServer(config, respond = createGemini(config)) {
         welcomeGreeting: GREETING,
         welcomeGreetingInterruptible: 'speech', interruptible: 'speech',
         interruptSensitivity: 'medium',
+        events: 'speaker-events',
         echoPromptFiltering: true,
         partialPrompts: false,
         applicationReconnect: true,
@@ -165,7 +168,7 @@ export function createLyLyServer(config, respond = createGemini(config)) {
     const pingMs = config.pingMs ?? 20_000;
     let alive = true;
     ws.on('pong', () => { alive = true; });
-    const session = createSession({ respond, maxTurns: config.maxTurns, send(message) {
+    const session = createSession({ respond: respond ?? createAdventureResponder({ interpret }), maxTurns: config.maxTurns, send(message) {
       if (ws.readyState === WebSocket.OPEN) {
         try { ws.send(JSON.stringify(message)); } catch { ws.terminate(); }
       }
@@ -180,7 +183,7 @@ export function createLyLyServer(config, respond = createGemini(config)) {
       try { ws.ping(); } catch { ws.terminate(); }
     }, pingMs);
     const expire = setTimeout(() => session.expire(), config.callMs);
-    const cleanup = setTimeout(() => ws.terminate(), config.callMs + 6000);
+    const cleanup = setTimeout(() => ws.terminate(), config.callMs + 15000);
     ping.unref();
     expire.unref();
     cleanup.unref();

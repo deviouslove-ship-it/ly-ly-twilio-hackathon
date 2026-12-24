@@ -52,7 +52,7 @@ test('starts in English on the first prompt, switches only TTS and keeps the hea
   ]);
 });
 
-test('prefers detected language over keywords and keeps the voice on ambiguous input', async () => {
+test('prefers clear transcript language over inaccurate STT tags while using tags for ambiguous input', async () => {
   const output = [], languages = [];
   const s = createSession({ send: m => output.push(m), async *respond(history, signal, language) {
     languages.push(language);
@@ -64,10 +64,8 @@ test('prefers detected language over keywords and keeps the voice on ambiguous i
   await s.onMessage({ ...prompt('The door'), lang: 'vi' });
   await s.onMessage({ ...prompt('OK'), lang: 'en-US' });
   await s.onMessage({ ...prompt('OK'), lang: 'vi-VN' });
-  assert.deepEqual(languages, ['en-US', 'en-US', 'vi-VN', 'en-US', 'vi-VN']);
+  assert.deepEqual(languages, ['vi-VN', 'vi-VN', 'en-US', 'en-US', 'vi-VN']);
   assert.deepEqual(output.filter(m => m.type === 'language'), [
-    { type: 'language', ttsLanguage: 'en-US' },
-    { type: 'language', ttsLanguage: 'vi-VN' },
     { type: 'language', ttsLanguage: 'en-US' },
     { type: 'language', ttsLanguage: 'vi-VN' },
   ]);
@@ -91,6 +89,9 @@ test('English fallback and expiry stay in the caller’s language', async () => 
   s.expire();
   assert.match(output[1].token, /say it again/);
   assert.match(output[2].token, /Story time/);
+  assert.equal(output[3], undefined);
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: true });
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: false });
   assert.deepEqual(output[3], { type: 'end' });
 });
 
@@ -133,7 +134,11 @@ test('interrupt cancels a stale response before processing a choice in English',
   await s.onMessage({ ...prompt('Wait, find the bread instead.'), lang: 'en' });
   unblock();
   await old;
-  assert.deepEqual(seen, [{ role: 'user', text: 'Wait, find the bread instead.' }]);
+  assert.deepEqual(seen, [
+    { role: 'user', text: 'mở cửa' },
+    { role: 'model', text: 'Đằng sau' },
+    { role: 'user', text: 'Wait, find the bread instead.' },
+  ]);
   assert.deepEqual(output, [
     { type: 'text', token: 'Đằng sau ', last: false, interruptible: true },
     { type: 'language', ttsLanguage: 'en-US' },
@@ -155,7 +160,10 @@ test('provides a spoken fallback, bounds turns and does not share calls', async 
   await a.onMessage(prompt('rỗng'));
   await a.onMessage(prompt('thử lại'));
   assert.match(output[0].token, /thử nói lại/);
-  assert.deepEqual(output[1], { type: 'end' });
+  assert.match(output[1].token, /Hết giờ/);
+  await a.onMessage({ type: 'info', name: 'agentSpeaking', value: true });
+  await a.onMessage({ type: 'info', name: 'agentSpeaking', value: false });
+  assert.deepEqual(output[2], { type: 'end' });
   await startCall(b, next);
   await b.onMessage(prompt('bắt đầu'));
   assert.equal(next[0].token, 'Chào từ cuộc gọi khác');
@@ -332,11 +340,11 @@ test('uses the streaming Gemini endpoint and keeps API key out of the URL', asyn
   assert.equal(request.options.signal, abort.signal);
   const payload = JSON.parse(request.options.body);
   assert.equal(payload.contents[0].parts[0].text, 'chào');
-  assert.match(payload.systemInstruction.parts[0].text, /cánh cửa phép thuật/);
-  assert.match(payload.systemInstruction.parts[0].text, /không bao giờ im lặng/);
-  assert.match(payload.systemInstruction.parts[0].text, /Lượt này chỉ trả lời bằng tiếng Việt/);
+  assert.match(payload.systemInstruction.parts[0].text, /UNIQUE interactive fictional adventure/);
+  assert.match(payload.systemInstruction.parts[0].text, /caller may choose any fiction genre/);
+  assert.equal(payload.generationConfig.responseMimeType, 'application/json');
   await Array.fromAsync(generate([{ role: 'user', text: 'the first one' }], abort.signal, 'en-US'));
-  assert.match(JSON.parse(request.options.body).systemInstruction.parts[0].text, /Reply only in English/);
+  assert.match(JSON.parse(request.options.body).systemInstruction.parts[0].text, /actual language vi or en/);
   assert.ok(payload.generationConfig.maxOutputTokens >= 512);
 });
 
@@ -359,10 +367,12 @@ test('retries once on transient Gemini 503 and speaks a polite farewell on expir
   const s = createSession({ send: m => sent.push(m), async *respond() { yield 'ok'; } });
   await startCall(s, sent);
   s.expire();
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 1);
   assert.equal(sent[0].type, 'text');
   assert.equal(sent[0].last, true);
-  assert.deepEqual(sent[1], { type: 'end' });
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: true });
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: false });
+  assert.deepEqual(sent.at(-1), { type: 'end' });
 });
 
 test('trims pasted env credentials and treats blank optional vars as defaults', () => {
@@ -400,14 +410,20 @@ test('handles natural Vietnamese farewells, strips markdown, and logs Twilio err
   });
   await startCall(s, output);
   await s.onMessage({ type: 'error', description: 'voice warning' });
-  assert.deepEqual(errors, [['twilio_relay_error', 'voice warning']]);
+  assert.deepEqual(errors, [['twilio_relay_error', 'twilio_error']]);
   // Omitted last is accepted and markdown is stripped before TTS; story prompt with "tạm biệt" does not end call.
   await s.onMessage({ type: 'prompt', voicePrompt: 'kể chuyện tạm biệt mùa hè' });
   assert.deepEqual(output[0], {
     type: 'text', token: 'Cánh cửa kêu kẽo kẹt mở ra.', last: true, interruptible: true,
   });
   await s.onMessage(prompt('Tạm biệt Ly Ly nhé'));
-  assert.deepEqual(output[1], { type: 'end' });
+  assert.match(output[1].token, /Cảm ơn.*hẹn gặp lại/);
+  assert.equal(output[2], undefined);
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: false });
+  assert.equal(output[2], undefined);
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: true });
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: false });
+  assert.deepEqual(output[2], { type: 'end' });
 });
 
 test('accepts signed Twilio webhook with query string and WebSocket upgrade with trailing slash',

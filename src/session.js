@@ -1,32 +1,43 @@
-const ENGLISH_GREETING = 'Hi, I’m Ly Ly! Open the magic door or follow the smell of freshly baked bread? Choose in English or Vietnamese.';
+const ENGLISH_GREETING = 'Hi, I’m Ly Ly! Open the magic door, follow the smell of freshly baked bread, or invent another story. Choose in English or Vietnamese.';
 const MESSAGES = {
   'vi-VN': {
     fallback: 'Em chưa nghĩ ra đoạn tiếp theo. Mình thử nói lại một lần nhé.',
     pause: ' Em xin dừng đoạn này ở đây nhé.',
     goodbye: 'Hết giờ kể chuyện rồi, hẹn gặp lại bạn lần sau nhé!',
+    farewell: 'Meo! Cảm ơn bạn đã cùng em phiêu lưu. Chúc bạn một ngày vui, hẹn gặp lại nhé!',
+    reminder: 'Bạn còn ở đó không ạ? Mình tiếp tục phiêu lưu hay nghỉ nhé?',
   },
   'en-US': {
     fallback: 'My whiskers missed that. Could you say it again?',
     pause: ' Let’s pause the story here.',
     goodbye: 'Story time is up. See you next time!',
+    farewell: 'Meow! Thanks for adventuring with me. Have a lovely day, and see you next time!',
+    reminder: 'Are you still there? Shall we keep adventuring or say goodbye?',
   },
 };
-const STOP = /^(?:(?:thôi|chào|ơi|ly ly(?: ơi)?)[,\s]+)*(?:tạm biệt|kết thúc(?: cuộc gọi)?|cúp máy|goodbye)(?:[,\s]+(?:em|ly ly|nhé|nha|ạ|đi|bye)){0,3}[.!?\s]*$/iu;
+const STOP = /^(?:(?:thôi|chào|ơi|ly ly(?: ơi)?)[,\s]+)*(?:tạm biệt|kết thúc(?: cuộc gọi)?|cúp máy|goodbye|bye|see you later|good night|chúc ngủ ngon|chúc ly ly ngủ ngon)(?:[,\s]+(?:em|ly ly|nhé|nha|ạ|đi|bye)){0,3}[.!?\s]*$/iu;
 
+function transcriptLanguage(text) {
+  if (/^[\s\d+().:h-]+$/iu.test(text)) return undefined;
+  const words = text.toLowerCase().normalize('NFC').match(/\p{L}+/gu) ?? [];
+  const vi = words.filter(word => /[đ\p{M}]/u.test(word.normalize('NFD')) ||
+    /^(canh|cua|banh|minh|khoan|tiep|chuyen|dau|thu|xin|chao|di|hay|em|toi|ke|chon|mo|tim|con|cho|nhe)$/.test(word));
+  const en = words.filter(word =>
+    /^(the|door|bread|first|second|please|english|let|i|we|you|yes|no|wait|what|hello|hi|go|open|tell|story|keep|going|thanks|goodbye|bye|moon|sun|help|hint|repeat|restart|share|make|me|want|win|lose|change|with|instead|over|have)$/.test(word));
+  if (vi.length && !en.length) return 'vi-VN';
+  if (en.length && !vi.length) return 'en-US';
+  if (vi.length >= en.length + 2) return 'vi-VN';
+  if (en.length >= vi.length + 2) return 'en-US';
+}
 function callerLanguage(text, lang, current) {
-  // Multilingual STT normally reports a primary tag. Accept regional tags too.
+  if (/^[\s\d+().:h-]+$/iu.test(text)) return current;
+  const clear = transcriptLanguage(text);
+  if (clear) return clear;
   if (typeof lang === 'string') {
     const primary = lang.toLowerCase().split('-')[0];
     if (primary === 'en') return 'en-US';
     if (primary === 'vi') return 'vi-VN';
   }
-  // Fall back to the transcript only when the tag is missing or unsupported.
-  const words = text.toLowerCase().normalize('NFC').match(/\p{L}+/gu) ?? [];
-  const vi = words.filter(word => /[đ\p{M}]/u.test(word.normalize('NFD')) ||
-    /^(canh|cua|banh|minh|khoan|tiep|chuyen|dau|thu|xin|chao|di|hay|em|toi|ke|chon|mo|tim|con|cho|nhe)$/.test(word));
-  const en = words.filter(word =>
-    /^(the|door|bread|first|second|please|english|let|i|we|you|yes|no|wait|what|hello|hi|go|open|tell|story|keep|going)$/.test(word));
-  if (vi.length || en.length) return vi.length >= en.length ? 'vi-VN' : 'en-US';
   return current;
 }
 
@@ -48,10 +59,11 @@ function buildContext(history, userText) {
   return [...recent, { role: 'user', text: userText }];
 }
 
-export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onError }) {
+export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idleMs = 12000, onError }) {
   let ready = false, closed = false, ending = false, turns = 0, active = null;
   let language = 'vi-VN';
-  let history = [];
+  let history = [], activeContext;
+  let timer, phase, callerSpeaking = false, farewellSpeaking = false;
   const logError = onError ?? ((code, detail) => {
     console.error(`[ly-ly-twilio] ${code}${detail ? ': ' + detail : ''}`);
   });
@@ -60,12 +72,42 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
     if (active) {
       active.abort();
       active = null;
+      if (activeContext && typeof heard === 'string' && heard.trim()) {
+        history = [...activeContext, { role: 'model', text: heard.trim().slice(0, 900) }];
+      }
+      activeContext = undefined;
     } else if (history.at(-1)?.role === 'model') {
       if (typeof heard === 'string' && heard.trim()) history.at(-1).text = heard.trim().slice(0, 900);
       else history = history.slice(0, -2);
     }
   }
+  function clearWait() {
+    clearTimeout(timer); phase = undefined;
+  }
+  function schedule(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (closed || ending || !phase || (callerSpeaking && phase !== 'goodbye')) return;
+      if (phase === 'goodbye') return finish();
+      if (phase === 'reminder') return goodbye();
+      waitForSpeech('reminder');
+      emit(MESSAGES[language].reminder, true);
+    }, ms);
+    timer.unref?.();
+  }
+  function waitForSpeech(stage) {
+    phase = stage;
+    schedule(stage === 'goodbye' ? 12000 : idleMs + 20000);
+  }
+  function goodbye(message) {
+    if (closed || ending || phase === 'goodbye') return;
+    interrupt();
+    farewellSpeaking = false;
+    waitForSpeech('goodbye');
+    send({ type: 'text', token: message ?? MESSAGES[language].farewell, last: true, interruptible: false });
+  }
   function finish() {
+    clearWait();
     if (ending || closed) return;
     interrupt();
     ending = true;
@@ -77,43 +119,81 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
       if (!ready && typeof message.callSid === 'string' && message.callSid.startsWith('CA')) {
         ready = true;
         // Queue the second half after the Vietnamese welcomeGreeting, in its own voice.
+        waitForSpeech('question');
         send({ type: 'text', token: ENGLISH_GREETING, lang: 'en-US', last: true, interruptible: true });
       }
       return;
     }
     if (message.type === 'error') {
-      const desc = typeof message.description === 'string' ? message.description.slice(0, 160) : 'twilio_error';
+      const desc = Number.isInteger(message.code) ? String(message.code) : 'twilio_error';
       logError('twilio_relay_error', desc);
       return;
     }
     if (!ready) return;
-    if (message.type === 'interrupt') return interrupt(message.utteranceUntilInterrupt);
+    if (message.type === 'info') {
+      const speaking = message.value === true || message.value === 'true';
+      const stopped = message.value === false || message.value === 'false';
+      if (!speaking && !stopped) return;
+      if (message.name === 'clientSpeaking' && phase !== 'goodbye') {
+        callerSpeaking = speaking;
+        if (speaking) clearTimeout(timer);
+        else if (phase) schedule(idleMs);
+      }
+      if (message.name === 'agentSpeaking' && phase) {
+        if (speaking) {
+          if (phase === 'goodbye') farewellSpeaking = true;
+          waitForSpeech(phase);
+        } else if (phase === 'goodbye') {
+          if (farewellSpeaking) finish();
+        }
+        else if (!callerSpeaking) schedule(idleMs);
+      }
+      return;
+    }
+    if (phase === 'goodbye') return;
+    if (message.type === 'interrupt') {
+      if (phase && !callerSpeaking) schedule(idleMs);
+      return interrupt(message.utteranceUntilInterrupt);
+    }
     if (message.type !== 'prompt' || message.last === false || typeof message.voicePrompt !== 'string') return;
     const text = message.voicePrompt.trim().slice(0, 1000);
     if (!text) return;
-    if (STOP.test(text) || turns >= maxTurns) return finish();
+    callerSpeaking = false;
+    clearWait();
     if (active) interrupt();
-    const next = callerLanguage(text, message.lang, language);
-    if (next !== language) {
+    let next = callerLanguage(text, message.lang, language);
+    const selectLanguage = detected => {
+      const clear = transcriptLanguage(text);
+      if (clear) next = clear;
+      else if (detected === 'vi') next = 'vi-VN';
+      else if (detected === 'en') next = 'en-US';
+      return next;
+    };
+    const useVoice = () => {
+      if (next === language) return;
       language = next;
-      // Leave Deepgram in multi mode for the next utterance, including interruptions.
       send({ type: 'language', ttsLanguage: language });
-    }
+    };
+    if (STOP.test(text)) { useVoice(); return goodbye(); }
+    if (turns >= maxTurns) { useVoice(); return goodbye(MESSAGES[language].goodbye); }
     turns++;
     const owner = new AbortController();
     const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(turnMs)]);
     active = owner;
     const context = buildContext(history, text);
+    activeContext = context;
     let pending = '', sent = '';
     const current = () => active === owner && !closed;
     try {
-      for await (const rawPart of respond(context, signal, language)) {
+      for await (const rawPart of respond(context, signal, next, selectLanguage)) {
         if (!current()) return;
         signal.throwIfAborted();
+        if (rawPart?.goodbye) { useVoice(); return goodbye(); }
         if (typeof rawPart !== 'string' || !rawPart) continue;
         const part = cleanSpokenChunk(rawPart);
         if (!part) continue;
         if (!pending && !part.trim()) continue;
+        useVoice();
         if (pending) {
           emit(pending, false);
           sent += pending;
@@ -124,27 +204,29 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, onE
       }
       if (!current()) return;
       if (!(sent + pending).trim()) throw new Error('empty');
+      useVoice();
+      waitForSpeech('question');
       emit(pending || ' ', true);
       history = [...context, { role: 'model', text: (sent + pending).trim() }];
     } catch (err) {
       if (!current()) return;
-      const reason = err instanceof Error ? err.message.slice(0, 120) : 'unknown';
+      const reason = signal.aborted ? 'timeout_or_cancel' : 'request_failed';
+      useVoice();
       logError('turn_fallback', reason);
+      waitForSpeech('question');
       emit(sent ? MESSAGES[language].pause : MESSAGES[language].fallback, true);
     } finally {
-      if (current()) active = null;
+      if (current()) { active = null; activeContext = undefined; }
     }
   }
   return {
     onMessage, finish,
     expire() {
-      if (closed || ending) return;
-      interrupt();
-      ending = true;
-      send({ type: 'text', token: MESSAGES[language].goodbye, last: true, interruptible: false });
-      send({ type: 'end' });
+      if (closed || ending || phase === 'goodbye') return;
+      goodbye(MESSAGES[language].goodbye);
     },
     close() {
+      clearWait();
       interrupt();
       closed = true;
       history = [];

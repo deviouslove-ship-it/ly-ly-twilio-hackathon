@@ -1,6 +1,6 @@
 # Deploy the contest version on Vercel
 
-The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hackathon) deploys `main` to [production](https://ly-ly-twilio-hackathon.vercel.app). Keep the existing project, domain and incoming webhook for the bilingual demo. Vietnamese and English use the same Gemini stream and Twilio connection. No additional credentials are required.
+The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hackathon) deploys `main` to [production](https://ly-ly-twilio-hackathon.vercel.app). Keep the existing project, domain and incoming webhook for the bilingual demo. Vietnamese and English share the same Twilio connection and structured Gemini scene stream. No database or additional secret is required. No additional credentials are required.
 
 ## 1. Prepare the project
 
@@ -28,7 +28,7 @@ npm test
 npm run check:vercel -- https://ly-ly-twilio-hackathon.vercel.app
 ```
 
-The smoke check expects `GET /api/healthz` to return 200 with configuration present and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
+The smoke check expects `GET /api/healthz` to return 200 with configuration present (the open-story release has header `X-LyLy-Release: npc-open-story-20261224`) and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
 
 ## 3. Verify the existing Twilio connection
 
@@ -44,9 +44,10 @@ Verify this provider combination with a live call. [Twilio's automatic detection
 
 - Call from an outside phone number that was **not** verified in the Twilio account. Twilio trial [can block inbound calls from unverified numbers](https://www.twilio.com/docs/api/errors/21264). A test from the owner's own verified number is not enough.
 - Listen for the Vietnamese greeting followed by the English invitation. Try interrupting each part on separate calls.
-- Start in English with “The door” or “The first one.” Check that the first reply is in English. Say “Kể tiếp đi” (“Keep going”) and listen for the same scene in Vietnamese. Interrupt with “Wait, let's look for bread instead” and check that Ly Ly switches back to English.
-- Redial and start in Vietnamese with “Mình đi tìm bánh nhé” (“Let's look for bread”). Expect a fresh story in Vietnamese. Ask “What happens next?” and check that the story continues in English. End with “Goodbye” or “Tạm biệt.”
-- If a short choice is misheard, repeat it as a sentence. See [how switching works](README.md#how-switching-works).
+- Start in English with a genre request (for example, a detective mystery). Check that the next scene and options are English. Ask “Nhắc lại” and check the same scene in Vietnamese. Say a numbered or creative action; it must follow the current world, not reset it.
+- Interrupt an in-progress answer, change your mind, request a hint or inventory. Try a wrong STT language tag in local tests and a clear language switch on the phone. Ask an unrelated question and verify the conversation returns to the story.
+- Say “Thank you” on its own; the call continues. Then say “Good night” or “Cảm ơn, anh đi đây”; listen for the farewell before disconnect. On a separate call, wait in silence for a single check-in and graceful closing.
+- Redial and request an unrelated genre. Inspect whether the story state starts fresh and the new generated plot differs. A fresh connection starts a new story; no caller data are stored.
 - Record a real call for the public YouTube demo, include English subtitles for Vietnamese audio, and keep the number and service available through judging. Follow the [official rules](https://twilio.devpost.com/rules). Save the checked-in SHA and the stable demo number in the submission evidence.
 - **Rollback:** If a later deploy breaks a working demo, roll back only the contest project's production alias to its last known-good deployment, verify it with an outside call, and check that Twilio still points to that stable alias.
 

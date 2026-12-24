@@ -1,0 +1,249 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { WebSocket } from 'ws';
+import twilio from 'twilio';
+import { createAdventureResponder } from '../src/adventure.js';
+import { createAdventureInterpreter } from '../src/gemini.js';
+import { createSession } from '../src/session.js';
+import { createLyLyServer } from '../src/server.js';
+
+const pair = (vi, en) => ({ vi, en });
+const arc = (title, goal) => ({
+  title: pair(title, title + ' EN'), goal: pair(goal, goal + ' EN'),
+});
+const key = { id: 'silver_key', label: pair('chìa bạc', 'silver key') };
+function proposal({ language = 'vi', initial, narration = pair('Mèo Ly Ly thấy ánh sáng.', 'Ly Ly sees a light.'),
+  status = 'ongoing', gain = [], lose = [], choices = [pair('đi trái', 'turn left'), pair('đi phải', 'turn right')] } = {}) {
+  return { intent: 'advance', language, scene: { ...initial, status, narration,
+    location: pair('căn phòng', 'room'), event: narration, hint: pair('Nghe kỹ phía bên phải.', 'Listen on the right.'),
+    choices: status === 'ongoing' ? choices : [], gain, lose } };
+}
+function harness(interpret) {
+  const respond = createAdventureResponder({ interpret });
+  const sent = [];
+  const s = createSession({ send: x => sent.push(x), respond });
+  return { sent, s, async start() { await s.onMessage({ type: 'setup', callSid: 'CA123' }); sent.length = 0; },
+    async say(text, lang = 'vi') {
+      const pos = sent.length;
+      await s.onMessage({ type: 'prompt', voicePrompt: text, lang, last: true });
+      return sent.slice(pos).filter(x => x.type === 'text').map(x => x.token).join('');
+    },
+    close() { s.close(); }
+  };
+}
+test('two distinct caller-selected genres actually pass through model-generated worlds', async () => {
+  const inputs = [];
+  const a = harness(async (text, signal, ctx) => {
+    inputs.push([text, ctx.world.step]);
+    return proposal({ initial: arc('Vũ trụ xanh', 'Tìm hành tinh'), narration: pair('Tàu không gian đỗ gần sao Thổ.', 'Our ship stops near Saturn.') });
+  });
+  const b = harness(async (text, signal, ctx) => {
+    inputs.push([text, ctx.world.step]);
+    return proposal({ initial: arc('Thành phố thám tử', 'Tìm chú mèo'), narration: pair('Mình nghe tiếng chuông ở phố cổ.', 'We hear bells in the old city.') });
+  });
+  await a.start(); await b.start();
+  assert.match(await a.say('Kể chuyện khoa học viễn tưởng'), /Vũ trụ xanh.*sao Thổ/);
+  assert.match(await b.say('Kể chuyện trinh thám'), /Thành phố thám tử.*phố cổ/);
+  assert.deepEqual(inputs, [['Kể chuyện khoa học viễn tưởng', 0], ['Kể chuyện trinh thám', 0]]);
+  a.close(); b.close();
+});
+test('long story retains title, goal, events and inventory and localized choices independent of short history', async () => {
+  const contexts = [];
+  const a = harness(async (text, signal, ctx) => {
+    contexts.push(structuredClone(ctx));
+    if (ctx.world.step === 0) return proposal({ initial: arc('Mặt trăng', 'Tìm đường về'), gain: [key] });
+    return proposal({ language: 'en', narration: pair('Bước tiếp theo.', 'We take another step.') });
+  });
+  await a.start();
+  await a.say('mở cửa');
+  for (let i = 0; i < 6; i++) await a.say('the second one', 'en');
+  assert.equal(contexts.at(-1).world.step, 6);
+  assert.equal(contexts.at(-1).world.events.length, 6);
+  assert.deepEqual(contexts.at(-1).world.inventory.silver_key, key.label);
+  assert.equal(contexts.at(-1).selectedChoice, 2);
+  assert.match(await a.say('inventory','en'), /silver key/);
+  assert.match(await a.say('nhắc lại','en'), /Bước tiếp theo.*đi trái/);
+  assert.equal(contexts.length, 7); // inventory and repeat are local, no extra call
+  a.close();
+});
+test('freeform unexpected choice is interpreted with current world, while invalid state is never committed', async () => {
+  const ctxs = [];
+  const a = harness(async (text, signal, ctx) => {
+    ctxs.push(ctx);
+    if (!ctx.world.step) return proposal({ initial: arc('Rừng phép thuật', 'Tìm bạn'), gain: [key] });
+    if (text.includes('win')) return proposal({ status: 'win', language: 'en' }); // too soon
+    if (text.includes('duplicate')) return proposal({ gain: [key], language: 'en' });
+    if (text.includes('lose')) return proposal({ lose: ['not_owned'], language: 'en' });
+    if (text.includes('change title')) return proposal({ initial: arc('Other', 'New'), language: 'en' });
+    return proposal({ language: 'en', narration: pair('Mình thử bay qua sông.', 'We try flying across the river.') });
+  });
+  await a.start(); await a.say('start a mystery');
+  for (const utterance of ['make me win','duplicate the item','lose an impossible object','change title']) {
+    assert.match(await a.say(utterance,'en'), /missed that/);
+  }
+  assert.match(await a.say('What if we fly over the river instead?', 'en'), /flying across the river/);
+  assert.equal(ctxs.at(-1).world.step, 1);
+  assert.equal(ctxs.at(-1).world.events.length, 1);
+  assert.deepEqual(Object.keys(ctxs.at(-1).world.inventory), ['silver_key']);
+  a.close();
+});
+test('win/loss ending is earned, cannot silently continue and explicit replay clears state', async () => {
+  let calls = 0;
+  const a = harness(async (text, signal, ctx) => {
+    calls++;
+    if (ctx.world.step === 0) return proposal({ initial: arc('Chuyến đi', 'Trở về'), gain: [key] });
+    if (ctx.world.step === 1) return proposal({ lose: ['silver_key'] });
+    return proposal({ status: text.includes('trap') ? 'loss' : 'win', narration: pair('Mình đến đích.', 'We reach the destination.') });
+  });
+  await a.start(); await a.say('story'); await a.say('1');
+  assert.match(await a.say('1'), /Chiến thắng/);
+  assert.match(await a.say('continue'), /đã kết thúc/);
+  await a.say('chơi lại');
+  assert.match(await a.say('kiểm tra túi đồ'), /còn trống/);
+  await a.say('story'); await a.say('2'); assert.match(await a.say('trap'), /đã kết thúc/);
+  assert.equal(calls, 7);
+  a.close();
+});
+test('aborted interpretation cannot commit a stale scene or inventory', async () => {
+  let release, observed;
+  const gate = new Promise(r => { release = r; });
+  const a = harness(async (text, signal, ctx) => {
+    if (text === 'old') { await gate; return proposal({ initial: arc('Old', 'Old'), gain: [key] }); }
+    observed = ctx.world;
+    return proposal({ initial: arc('Mới', 'Đi chơi') });
+  });
+  await a.start();
+  const old = a.say('old');
+  await a.s.onMessage({ type: 'interrupt' });
+  assert.match(await a.say('new'), /Mới/);
+  release(); await old;
+  assert.equal(observed.step, 0);
+  assert.deepEqual(observed.inventory, {});
+  assert.match(await a.say('inventory','en'), /empty/);
+  a.close();
+});
+test('thanks continues, goodbye with thanks or well wishes plays farewell before closing; no duplicate end', async () => {
+  for (const terminal of ['Cảm ơn, anh đi đây', 'Chúc Ly Ly ngủ ngon', 'Goodbye']) {
+    const a = harness(async () => { throw Error('must stay local'); });
+    await a.start();
+    assert.match(await a.say('Cảm ơn Ly Ly'), /có gì đâu/);
+    assert.ok(!a.sent.some(x => x.type === 'end'));
+    assert.match(await a.say(terminal, terminal === 'Goodbye' ? 'en' : 'vi'), /Cảm ơn|Thanks/);
+    assert.ok(!a.sent.some(x => x.type === 'end'));
+    await a.s.onMessage({ type: 'info', name: 'agentSpeaking', value: false }); // prior playback
+    assert.ok(!a.sent.some(x => x.type === 'end'));
+    await a.s.onMessage({ type: 'info', name: 'agentSpeaking', value: true });
+    await a.s.onMessage({ type: 'info', name: 'agentSpeaking', value: false });
+    await a.s.onMessage({ type: 'info', name: 'agentSpeaking', value: false });
+    assert.equal(a.sent.filter(x => x.type === 'end').length, 1);
+    a.close();
+  }
+});
+test('off-topic, abuse, unclear speech and failure keep story, relevant moves reset count', async () => {
+  const a = harness(async (text, signal, ctx) => {
+    if (text === 'start') return proposal({ initial: arc('Hang động', 'Tìm đường') });
+    if (text === 'error') throw Error('simulated network failure');
+    return { intent: text, language: 'vi' };
+  });
+  await a.start(); await a.say('start');
+  assert.match(await a.say('error'), /chưa nghe rõ.*đi trái/);
+  assert.match(await a.say('offtopic'), /quay lại câu chuyện/);
+  assert.match(await a.say('abuse'), /lịch sự.*nghỉ/);
+  await a.say('nhắc lại');
+  assert.match(await a.say('offtopic'), /quay lại/);
+  assert.match(await a.say('abuse'), /nghỉ/);
+  assert.match(await a.say('offtopic'), /hẹn gặp lại/);
+  a.close();
+});
+test('idle reminder waits for playback, caller speech prevents false timeout, next silence closes gracefully', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const out = [];
+  const s = createSession({ idleMs: 10, respond: async function*(){ yield 'Choose a path.'; }, send: x => out.push(x) });
+  await s.onMessage({ type: 'setup', callSid: 'CA123' }); out.length = 0;
+  await s.onMessage({ type: 'prompt', voicePrompt: 'the door', lang: 'en' });
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: true });
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: false });
+  await s.onMessage({ type: 'info', name: 'clientSpeaking', value: true }); t.mock.timers.tick(100);
+  assert.ok(!out.some(x => x.token?.includes('still there')));
+  await s.onMessage({ type: 'info', name: 'clientSpeaking', value: false }); t.mock.timers.tick(10);
+  assert.match(out.at(-1).token, /still there/);
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: true });
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: false }); t.mock.timers.tick(10);
+  assert.match(out.at(-1).token, /Thanks for adventuring/);
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: true });
+  await s.onMessage({ type: 'info', name: 'agentSpeaking', value: false });
+  assert.deepEqual(out.at(-1), { type: 'end' });
+  s.close();
+});
+test('Gemini structured stream uses dynamic world, language and choice without key in URL, refuses invalid JSON intent', async () => {
+  let req;
+  const make = result => createAdventureInterpreter({ apiKey: 'test-key', model: 'gemini-3.5-flash-lite', fetchImpl: async (url, opt) => {
+    req = { url, body: JSON.parse(opt.body) };
+    return new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] }) + '\n\n');
+  }});
+  const p = proposal({ initial: arc('Truyện khác', 'Tìm bạn') });
+  const result = await make(p)('a space mystery', new AbortController().signal, { world: { step: 0 }, selectedChoice: 2 });
+  assert.deepEqual(result, p);
+  assert.equal(req.body.generationConfig.responseMimeType, 'application/json');
+  assert.match(req.body.systemInstruction.parts[0].text, /UNIQUE/);
+  assert.equal(JSON.parse(req.body.contents[0].parts[0].text).selectedChoice, 2);
+  assert.ok(!req.url.includes('test-key'));
+  await assert.rejects(make({ intent: 'invented', language: 'vi' })('bad', new AbortController().signal, {}), /invalid_adventure_action/);
+});
+test('production socket path invokes the real adventure responder and receives dynamic model text', async t => {
+  const origin = 'https://lyly.example.com', authToken = 'test-secret';
+  const p = proposal({ initial: arc('Mystery planet', 'Find robot'), language: 'en', narration: pair('Một robot xuất hiện.', 'A robot appears.') });
+  const {server,sockets} = createLyLyServer({ origin, authToken, maxCalls: 1, maxTurns: 18, callMs: 30000, apiKey: 'test-key', model: 'gemini-3.5-flash-lite',
+    fetchImpl: async () => new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(p) }] } }] }) + '\n\n') });
+  server.listen(0,'127.0.0.1');
+  t.after(async () => { for(const ws of sockets.clients) ws.terminate(); sockets.close(); await new Promise(r=>server.close(r)); });
+  await once(server,'listening');
+  const url = 'wss://lyly.example.com/twilio/relay';
+  const ws = new WebSocket('ws://127.0.0.1:' + server.address().port + '/twilio/relay', { headers:{ 'x-twilio-signature': twilio.getExpectedTwilioSignature(authToken,url,{}) }});
+  await once(ws,'open');
+  const first = once(ws,'message'); ws.send(JSON.stringify({type:'setup',callSid:'CAdemo'})); await first;
+  const messages = [];
+  const spoken = new Promise((resolve,reject) => {
+    const timer = setTimeout(()=>reject(Error('no spoken turn')),2000);
+    ws.on('message', raw => {const m=JSON.parse(raw); messages.push(m); if(m.type==='text') {clearTimeout(timer);resolve(m);}});
+  });
+  ws.send(JSON.stringify({type:'prompt',voicePrompt:'a science fiction mystery',lang:'en',last:true}));
+  assert.match((await spoken).token,/Mystery planet.*A robot appears/);
+  assert.equal(messages[0].ttsLanguage,'en-US'); ws.close();
+});
+
+test('clear caller language wins over both wrong STT and wrong model language', async () => {
+  const a = harness(async () => proposal({ language: 'en', initial: arc('Truyện hay','Đi tìm bạn') }));
+  await a.start();
+  assert.match(await a.say('Kể chuyện phiêu lưu đi', 'en'), /Truyện hay.*Bạn chọn/);
+  a.close();
+});
+test('invalid or empty choices and duplicate inventory deltas fail closed', async () => {
+  const a = harness(async (text, signal, ctx) => {
+    if (!ctx.world.step) return proposal({ initial: arc('Thám hiểm','Khám phá') });
+    if (text === 'empty choices') return proposal({ choices: [] });
+    if (text === 'duplicate choices') return proposal({ choices: [pair('trái','left'),pair('trái','right')] });
+    return proposal({ gain: [key,key] });
+  });
+  await a.start(); await a.say('start');
+  for (const line of ['empty choices','duplicate choices','duplicate inventory']) {
+    assert.match(await a.say(line,'vi'), /chưa nghe rõ/);
+  }
+  assert.match(await a.say('inventory','en'), /empty/);
+  a.close();
+});
+
+test('initial numbered choice uses the greeting as an optional prompt, not an installed story', async () => {
+  let observed;
+  const a = harness(async (text, signal, ctx) => {
+    observed = ctx;
+    return proposal({ initial: arc('Làng mây','Tìm chiếc diều'), narration: pair('Một chiếc diều bay qua mây.', 'A kite flies through clouds.') });
+  });
+  await a.start();
+  assert.match(await a.say('the first one','en'), /Làng mây EN.*kite/);
+  assert.equal(observed.selectedChoice,1);
+  assert.match(observed.world.currentChoices[0].en,/magic door/);
+  assert.equal(observed.world.step,0);
+  a.close();
+});
