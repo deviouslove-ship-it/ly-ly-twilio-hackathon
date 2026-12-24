@@ -2,7 +2,7 @@
 // commits the validated state and selects the localized text for TTS.
 const NORMAL = value => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
   .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().replace(/\blyly\b/g, 'ly ly');
-const META = ['repeat', 'hint', 'inventory', 'help', 'restart', 'thanks', 'smalltalk', 'offtopic', 'unclear', 'abuse', 'goodbye', 'retreat'];
+const META = ['pause','repeat', 'hint', 'inventory', 'help', 'restart', 'thanks', 'smalltalk', 'offtopic', 'unclear', 'abuse', 'goodbye', 'retreat'];
 const validId = id => typeof id === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(id);
 const fresh = () => ({ step: 0, status: 'ongoing', inventory: {}, events: [], offTopic: 0, scene: null });
 
@@ -18,13 +18,14 @@ function localAction(text, choices) {
     return choices?.[ordinal] ? { selectedChoice: ordinal + 1 } : { intent: 'unclear' };
   }
   const commands = {
+    pause: /^(?:ly ly )?(?:tam dung|tam ngung|dung(?: lai| ke chuyen| ke| noi)?|ngung(?: ke| noi)?|im lang|giu im lang|pause|stop for now|wait a moment)(?: nhe| a| di| nha)?$/,
     restart: /^(?:replay|start over|start again|play again|restart|choi lai|bat dau lai|ke lai tu dau)$/,
     hint: /^(?:hint|a hint|give me a hint|goi y|cho em goi y|goi y di|giup em voi)$/,
     inventory: /^(?:inventory|what do we have|vat pham|minh co gi|co gi roi|kiem tra tui do)$/,
     repeat: /^(?:repeat|say that again|nhac lai(?: lua chon)?|noi lai di|noi lai lua chon|doc lai lua chon|what are the choices|repeat(?: the)? choices|what choices)$/,
     help: /^(?:help|how do i play|lam sao choi|huong dan|choi the nao)$/,
     thanks: /^(?:thank you|thanks|cam on|cam on ly ly|cam on em|thank you ly ly)$/,
-    goodbye: /^(?:(?:cam on(?: ly ly| em)?(?: nhieu)? )?(?:anh di day|toi di day|em di day|tam biet(?: ly ly| em)?(?: nhe| nha| a)?|chuc(?: ly ly| em| ban)? (?:ngu ngon|mot ngay tot lanh|mot ngay vui ve|vui ve))|(?:thanks|thank you)(?: ly ly)? (?:bye|goodbye|i have to go|see you(?: later)?)|bye|goodbye|see you|see you later|good night|have a nice day|have a lovely day|ket thuc|dung lai|cup may)$/,
+    goodbye: /^(?:(?:cam on(?: ly ly| em)?(?: nhieu)? )?(?:anh di day|toi di day|em di day|tam biet(?: ly ly| em)?(?: nhe| nha| a)?|chuc(?: ly ly| em| ban)? (?:ngu ngon|mot ngay tot lanh|mot ngay vui ve|vui ve))|(?:thanks|thank you)(?: ly ly)? (?:bye|goodbye|i have to go|see you(?: later)?)|bye|goodbye|see you|see you later|good night|have a nice day|have a lovely day|ket thuc|cup may)$/,
     retreat: /^(?:give up|leave the adventure|quit the adventure|bo cuoc|roi cuoc phieu luu|dung cuoc phieu luu)$/,
     smalltalk: /^(?:hi|hello|hey|xin chao|chao ly ly|ly ly oi)$/,
   };
@@ -60,7 +61,7 @@ export function validateTransition(world, proposal) {
   const goal = world.step ? world.goal : pair(s.goal, 140);
   if (world.step && ((s.title && !samePair(pair(s.title, 75), title)) ||
     (s.goal && !samePair(pair(s.goal, 140), goal)))) throw new Error('changed_story_identity');
-  const narration = pair(s.narration, 330);
+  const narration = pair(s.narration, 730);
   const location = pair(s.location, 80);
   const event = pair(s.event, 140);
   const hint = s.status === 'ongoing' ? pair(s.hint, 110) : null;
@@ -94,6 +95,10 @@ export function validateTransition(world, proposal) {
 // Only normalize clearly direct, sentence-initial second-person forms in
 // generated speech. Preserve quoted character dialogue and proper names.
 function voiceText(text, lang) {
+  // Drop repeated standalone narrator sound before the prose, not a
+  // character's real dialogue within the fictional passage.
+  text = text.replace(/^(?:(?:meo|meow|mèo meo)[!,.…:\s]+)+/iu, '')
+    .replace(/([.!?…] +)(?:meo|meow)[!,.:…]+ +/giu, '$1').trim();
   if (lang !== 'vi') return text;
   return text.replace(/(^|[.!?] +)(?:Bạn|Anh|Chị)(?= (?:hãy|thấy|nghe|bước|nhìn|chọn|có|muốn|đang|đi|quay|nhặt|cầm|gặp|nhận|đã|sẽ|không|theo|mở)(?![\p{L}\p{M}]))/gu, '$1Quý khách');
 }
@@ -121,18 +126,35 @@ function stateContext(w) {
 // The interpreter can generate an unbounded variety of stories, genres and
 // reactions. No fixed scene tree or answers are installed in this code.
 export function createAdventureResponder({ interpret }) {
-  let w = fresh();
+  let w = fresh(), lastPassage, paused;
   return async function* respond(history, signal, initialLanguage, selectLanguage) {
     const raw = history.at(-1)?.text ?? '';
     const local = localAction(raw, w.scene?.choices ?? []);
     let intent = local.intent, proposal, selected = initialLanguage;
+    const resumeRequested = paused && /^(?:ly ly )?(?:ke tiep(?: chuyen| truyen| cau chuyen)?|noi tiep|tiep tuc|continue|keep going|resume)(?: nhe| di| a| please)?$/.test(NORMAL(raw));
+    if (resumeRequested) {
+      const item = paused; paused = undefined;
+      if (item.remainder && item.language === initialLanguage) {
+        yield item.remainder;
+        return;
+      }
+      if (w.scene && item.replay) {
+        const lang = initialLanguage === 'en-US' ? 'en' : 'vi';
+        yield voiceText(w.scene.narration[lang], lang) + choicesText(w,lang);
+        return;
+      }
+      // If the whole passage was already heard, continue dynamically using
+      // caller's intent; do not manufacture a choice number.
+      intent = undefined;
+    }
     if (!intent) {
       // After an ending, do not permit an accidental hidden continuation.
       // A new explicit genre request goes through the same interpreter, which
       // can request restart; the player may also say "start again".
       try {
         proposal = await interpret(raw, signal, { world: stateContext(w),
-          selectedChoice: local.selectedChoice, languageHint: initialLanguage });
+          selectedChoice: local.selectedChoice, languageHint: initialLanguage,
+          heardNarration: history.slice(0,-1).findLast(m=>m.role==='model')?.text });
         signal.throwIfAborted();
         intent = proposal?.intent;
         if (proposal?.language === 'en' || proposal?.language === 'vi') {
@@ -140,6 +162,10 @@ export function createAdventureResponder({ interpret }) {
         }
       } catch (error) {
         if (signal.aborted) throw error;
+        if (error?.message === 'insufficient_narrative_depth') {
+          yield initialLanguage === 'en-US' ? 'I haven’t finished the next part. Let’s try continuing.' : 'Em chưa kể trọn được đoạn tiếp theo. Quý khách nói kể tiếp giúp em nhé.';
+          return;
+        }
         intent = 'unclear';
       }
     }
@@ -148,7 +174,15 @@ export function createAdventureResponder({ interpret }) {
     const say = (vi, en) => lang === 'en' ? en : vi;
     const prompt = (message = '') => message + choicesText(w, lang);
     if (intent === 'goodbye') { yield { goodbye: true }; return; }
-    if (intent === 'restart') { w = fresh(); yield prompt(say('Meo! Một câu chuyện mới đang chờ mình.', 'Meow! A fresh story awaits.')); return; }
+    if (intent === 'pause') {
+      const heard = history.slice(0,-1).findLast(m=>m.role==='model')?.text?.trim();
+      const match = lastPassage && heard && lastPassage.speech.startsWith(heard);
+      paused = { language: lastPassage?.language, remainder: match ? lastPassage.speech.slice(heard.length).trim() : '', replay: !match };
+      yield { pause: true };
+      yield say('Dạ, em dừng ở đây nhé. Khi muốn nghe tiếp, quý khách cứ nói với em.', 'Of course, we can pause here. Tell me when you want to continue.');
+      return;
+    }
+    if (intent === 'restart') { w = fresh(); paused = lastPassage = undefined; yield prompt(say('Mình cùng bắt đầu một câu chuyện mới nhé.', 'A fresh story awaits.')); return; }
     if (intent === 'retreat') {
       if (!w.scene) { yield prompt(say('Mình chưa bắt đầu chuyến đi nào.', 'We have not started an adventure yet.')); return; }
       w = { ...w, status: 'loss', offTopic: 0 };
@@ -160,9 +194,11 @@ export function createAdventureResponder({ interpret }) {
         const next = validateTransition(w, proposal);
         signal.throwIfAborted();
         w = next;
-        const opening = w.step === 1 ? w.title[lang] + '. ' : '';
+        const opening = w.step === 1 ? say('Dạ, em kể quý khách nghe câu chuyện ' + w.title.vi + '. ', 'Of course, let’s begin ' + w.title.en + '. ') : '';
         const ending = w.status === 'win' ? say(' Chiến thắng!',' Victory!') : w.status === 'loss' ? say(' Chuyến đi đã kết thúc.',' The adventure has ended.') : '';
-        yield prompt(opening + voiceText(w.scene.narration[lang], lang) + ending);
+        const speech = prompt(opening + voiceText(w.scene.narration[lang], lang) + ending);
+        lastPassage = { speech, language: selected }; paused = undefined;
+        yield speech;
         return;
       } catch (error) {
         signal.throwIfAborted();
@@ -178,13 +214,13 @@ export function createAdventureResponder({ interpret }) {
         : intent === 'abuse'
           ? say('Quý khách ơi, mình nói chuyện lịch sự với nhau nhé.', 'Let’s keep our adventure friendly.')
           : intent === 'smalltalk'
-            ? say('Meo! Em rất vui được trò chuyện với quý khách.', 'Meow! I’m happy to chat with you.')
+            ? say('Em rất vui được trò chuyện với quý khách.', 'I’m happy to chat with you.')
             : say('Em sẽ giữ vai mèo Ly Ly, mình quay lại câu chuyện nhé.', 'I am Ly Ly the storytelling cat. Let’s return to our story.');
       yield prompt(reply + (w.offTopic === 2 ? say(' Nếu quý khách muốn nghỉ, mình có thể tạm biệt nhau.', ' If you want a break, we can say goodbye.') : ''));
       return;
     }
     w.offTopic = 0;
-    if (intent === 'thanks') { yield prompt(say('Meo, có gì đâu! Em cũng vui lắm khi được chơi cùng quý khách!', 'Meow, you are welcome! I’m happy to play with you.')); return; }
+    if (intent === 'thanks') { yield prompt(say('Có gì đâu! Em cũng vui lắm khi được chơi cùng quý khách!', 'You’re welcome! I’m happy to play with you.')); return; }
     if (intent === 'inventory') { yield prompt(inventoryText(w, lang)); return; }
     if (intent === 'hint') {
       yield prompt(w.scene?.hint?.[lang] ? voiceText(w.scene.hint[lang], lang) : say('Quý khách có thể chọn thể loại, nhân vật hoặc bối cảnh yêu thích.', 'You can choose your favourite genre, characters, or setting.')); return;

@@ -12,6 +12,15 @@ const pair = (vi, en) => ({ vi, en });
 const arc = (title, goal) => ({
   title: pair(title, title + ' EN'), goal: pair(goal, goal + ' EN'),
 });
+const substantial = pair(
+  'Một robot xuất hiện ngay khi cánh cổng mở ra. Ánh sáng từ chiếc đèn trên vai nó soi rõ những dấu chân dẫn qua hành lang. Mình bước thật chậm để nghe tiếng động phía xa. Robot chỉ ra một vết nứt trên bức tường và một chiếc bản đồ nằm bên cạnh. Bỗng mặt sàn rung nhẹ, báo hiệu cần tìm nơi an toàn trước khi tiếp tục.',
+  'A robot appears as the gate opens. Its shoulder lamp lights up a trail of footprints through the corridor. We walk quietly to hear the sound in the distance. The robot points to a crack in the wall and a map beside it. Suddenly the floor begins to shake, and we need to find a safe place before continuing.'
+);
+function longProposal(opts={}) {
+  const result=proposal({...opts,narration:opts.narration??substantial});
+  result.scene.event=pair('Gặp robot và thấy bản đồ.','Met the robot and found a map.');
+  return result;
+}
 const key = { id: 'silver_key', label: pair('chìa bạc', 'silver key') };
 function proposal({ language = 'vi', initial, narration = pair('Mèo Ly Ly thấy ánh sáng.', 'Ly Ly sees a light.'),
   status = 'ongoing', gain = [], lose = [], choices = [pair('đi trái', 'turn left'), pair('đi phải', 'turn right')] } = {}) {
@@ -127,7 +136,7 @@ test('thanks continues, goodbye with thanks or well wishes plays farewell before
   for (const terminal of ['Cảm ơn, anh đi đây', 'Chúc Ly Ly ngủ ngon', 'Goodbye']) {
     const a = harness(async () => { throw Error('must stay local'); });
     await a.start();
-    assert.match(await a.say('Cảm ơn Ly Ly'), /có gì đâu/);
+    assert.match(await a.say('Cảm ơn Ly Ly'), /có gì đâu/i);
     assert.ok(!a.sent.some(x => x.type === 'end'));
     assert.match(await a.say(terminal, terminal === 'Goodbye' ? 'en' : 'vi'), /Cảm ơn|Thanks/);
     assert.ok(!a.sent.some(x => x.type === 'end'));
@@ -182,7 +191,7 @@ test('Gemini structured stream uses dynamic world, language and choice without k
     req = { url, body: JSON.parse(opt.body) };
     return new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] }) + '\n\n');
   }});
-  const p = proposal({ initial: arc('Truyện khác', 'Tìm bạn') });
+  const p = longProposal({ initial: arc('Truyện khác', 'Tìm bạn') });
   const result = await make(p)('a space mystery', new AbortController().signal, { world: { step: 0 }, selectedChoice: 2 });
   assert.deepEqual(result, p);
   assert.equal(req.body.generationConfig.responseMimeType, 'application/json');
@@ -193,7 +202,7 @@ test('Gemini structured stream uses dynamic world, language and choice without k
 });
 test('production socket path invokes the real adventure responder and receives dynamic model text', async t => {
   const origin = 'https://lyly.example.com', authToken = 'test-secret';
-  const p = proposal({ initial: arc('Mystery planet', 'Find robot'), language: 'en', narration: pair('Một robot xuất hiện.', 'A robot appears.') });
+  const p = longProposal({ initial: arc('Mystery planet', 'Find robot'), language: 'en' });
   const {server,sockets} = createLyLyServer({ origin, authToken, maxCalls: 1, maxTurns: 18, callMs: 30000, apiKey: 'test-key', model: 'gemini-3.5-flash-lite',
     fetchImpl: async () => new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(p) }] } }] }) + '\n\n') });
   server.listen(0,'127.0.0.1');
@@ -280,7 +289,7 @@ test('slow scene acknowledgment is not a clue; next actual response and playback
   await Promise.resolve();clock+=1299;t.mock.timers.tick(1299);
   assert.equal(out.filter(x=>x.type==='text').length,0);
   clock++;t.mock.timers.tick(1);
-  assert.match(out.at(-1).token,/để em nghĩ/);assert.equal(out.at(-1).last,false);
+  assert.match(out.at(-1).token,/em nghe rồi/);assert.equal(out.at(-1).last,false);
   await s.onMessage({type:'info',name:'agentSpeaking',value:true});
   clock+=400;resolve();await turn;
   assert.match(out.at(-1).token,/Chuyến đi.*Quý khách chọn/);
@@ -303,8 +312,8 @@ test('interrupting the acknowledgment discards a late model scene without fake c
   await s.onMessage({type:'setup',callSid:'CA123'});out.length=0;
   const old=s.onMessage({type:'prompt',last:true,voicePrompt:'old idea',lang:'en'});
   await Promise.resolve();t.mock.timers.tick(1300);
-  assert.match(out.at(-1).token,/think for a moment/);
-  await s.onMessage({type:'interrupt',utteranceUntilInterrupt:'Let me think'});
+  assert.match(out.at(-1).token,/I hear you/);
+  await s.onMessage({type:'interrupt',utteranceUntilInterrupt:'I hear you'});
   await s.onMessage({type:'prompt',last:true,voicePrompt:'ý mới',lang:'vi'});
   release();await old;
   assert.equal(seen.step,0);assert.deepEqual(seen.inventory,{});
@@ -346,7 +355,7 @@ test('mid-story unrelated questions, replay, hints and inventory preserve scene 
   assert.match(await a.say('Kiểm tra túi đồ','en'),/chìa bạc/);
   assert.match(await a.say('Gợi ý','en'),/Nghe kỹ phía bên phải/);
   assert.match(await a.say('Nhắc lại lựa chọn','en'),/Mèo Ly Ly thấy ánh sáng.*đi trái/);
-  assert.match(await a.say('Cảm ơn em','en'),/có gì đâu/);
+  assert.match(await a.say('Cảm ơn em','en'),/có gì đâu/i);
   assert.equal(a.sent.filter(m=>m.type==='language').length,0);
   a.close();
 });
@@ -366,5 +375,66 @@ test('surprise request starts a fresh dynamic adventure and returning to a place
   assert.match(await a.say('Trở về bếp'),/căn bếp trên tàu.*Quý khách chọn/);
   assert.equal(inputs[1].text,'Trở về bếp');
   assert.equal(inputs[1].ctx.world.step,1);
+  a.close();
+});
+
+test('direct imaginative request starts a substantial new story, regenerates a one-line draft, no meow filler or clipped choices', async () => {
+  const calls=[];
+  const longer = pair(
+    'Meo! Gió sớm lướt qua đôi cánh khi quý khách bay lên khỏi ngọn cây. Cả thung lũng mở ra bên dưới, nơi một con sông xanh uốn lượn giữa những triền đồi. Mình nghiêng cánh, cảm nhận luồng gió đưa lên cao hơn, rồi nhìn thấy một đàn chim nhỏ đang bay về phía vách núi. Một đám mây đen kéo đến từ xa, nhưng bên kia còn có ánh sáng phản chiếu trên mặt hồ. Hành trình vừa bắt đầu đã xuất hiện hai hướng đi khác nhau. Quý khách nghe tiếng chim gọi nhau và nhận ra một lối bay an toàn gần mặt nước.',
+    'Meow! Morning wind brushes your wings as you rise above the treetop. An entire valley opens beneath you, with a blue river winding between green hills. We tilt our wings and catch a current as a small flock heads towards a cliff. A dark cloud is moving closer, but light glitters on a lake in the opposite direction. Our journey has barely begun and two routes already lie ahead. We hear the flock calling to one another and discover a safe path near the water.'
+  );
+  const rich=longProposal({initial:arc('Chuyến bay','Khám phá thung lũng'),narration:longer,choices:[pair('bay theo đàn chim','follow the flock'),pair('bay về phía hồ','fly toward the lake'),pair('tìm một luồng gió khác','find another current')]});
+  const short=proposal({initial:arc('Chuyến bay','Khám phá thung lũng'),narration:pair('Mình bay lên.','We fly.')});
+  const interpret=createAdventureInterpreter({apiKey:'fake',model:'gemini-3.5-flash-lite',fetchImpl:async(url,opt)=>{
+    const body=JSON.parse(opt.body);calls.push(body);
+    const result=calls.length===1?short:rich;
+    return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]})+'\n\n');
+  }});
+  const a=harness(interpret);
+  await a.start();
+  const question='Ly Ly, hôm nay anh muốn hóa thân thành con chim bay lượn';
+  const reply=await a.say(question,'vi');
+  assert.equal(calls.length,2);
+  const input=JSON.parse(calls[0].contents[0].parts[0].text);
+  assert.equal(input.utterance,question);
+  assert.deepEqual(input.world.currentChoices,[]);
+  assert.match(calls[0].systemInstruction.parts[0].text,/desired role, animal/);
+  assert.ok(JSON.parse(calls[1].contents[0].parts[0].text).qualityFeedback);
+  assert.match(reply,/Dạ, em kể quý khách nghe câu chuyện Chuyến bay/);
+  assert.ok(reply.indexOf('lối bay an toàn') < reply.indexOf('Quý khách chọn:'));
+  assert.match(reply,/1. bay theo đàn chim; 2. bay về phía hồ; 3. tìm một luồng gió khác/);
+  assert.doesNotMatch(reply,/\bMeo\b|\bMeow\b|để em nghĩ/i);
+  assert.ok(reply.length>450);
+  a.close();
+});
+
+test('default storytelling session does not speak thinking fillers during a slow response', async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const out=[];let release;const gate=new Promise(r=>release=r);
+  const s=createSession({send:m=>out.push(m),respond:async function*(){await gate;yield substantial.vi;}});
+  await s.onMessage({type:'setup',callSid:'CAnoFiller'});out.length=0;
+  const turn=s.onMessage({type:'prompt',last:true,voicePrompt:'Kể chuyện về đại dương',lang:'vi'});
+  await Promise.resolve(); t.mock.timers.tick(1500);
+  assert.equal(out.filter(m=>m.type==='text').length,0);
+  release();await turn;
+  assert.equal(out.filter(m=>m.type==='text').length,1);
+  assert.equal(out.at(-1).token,substantial.vi);
+  s.close();
+});
+
+test('pause keeps the call and resumes from the heard passage, not a fresh story or a new choice', async()=>{
+  let generated=0;const a=harness(async()=>{generated++;return longProposal({initial:arc('Truyện mới','Tìm bạn')});});
+  await a.start();const full=await a.say('Kể một chuyện bất kỳ','vi');
+  const heard=full.slice(0,full.indexOf('Mình bước thật chậm')).trim();
+  await a.s.onMessage({type:'interrupt',utteranceUntilInterrupt:heard});
+  const pause=await a.say('Dừng lại','vi');
+  assert.match(pause,/em dừng/);
+  assert.doesNotMatch(pause,/Quý khách chọn/);
+  assert.ok(!a.sent.some(x=>x.type==='end'));
+  const resumed=await a.say('Kể tiếp','vi');
+  assert.match(resumed,/^Mình bước thật chậm.*Quý khách chọn/);
+  assert.doesNotMatch(resumed,/Dạ, em kể quý khách nghe|Một robot xuất hiện/);
+  assert.equal(generated,1);
   a.close();
 });

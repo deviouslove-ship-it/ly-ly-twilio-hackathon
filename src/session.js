@@ -3,21 +3,22 @@ const ENGLISH_GREETING = 'Hi, I’m Ly Ly! What kind of story shall we tell toda
 const MESSAGES = {
   'vi-VN': {
     fallback: 'Em nghe chưa rõ lắm. Quý khách thử nói lại giúp em nhé.',
-    wait: 'Meo, để em nghĩ xem nào. ',
+    wait: 'Dạ, em nghe rồi ạ. ',
     pause: ' Em xin dừng đoạn này ở đây nhé.',
     goodbye: 'Hết giờ kể chuyện rồi ạ, em hẹn gặp lại quý khách!',
-    farewell: 'Meo! Cảm ơn quý khách đã cùng em phiêu lưu. Em chúc quý khách một ngày thật vui, hẹn gặp lại nhé!',
+    farewell: 'Cảm ơn quý khách đã cùng em phiêu lưu. Em chúc quý khách một ngày thật vui, hẹn gặp lại nhé!',
     reminder: 'Quý khách còn nghe em không? Mình phiêu lưu tiếp hay nghỉ một chút nhé?',
   },
   'en-US': {
     fallback: 'My whiskers missed that. Could you say it again?',
-    wait: 'Let me think for a moment. ',
+    wait: 'I hear you. ',
     pause: ' Let’s pause the story here.',
     goodbye: 'Story time is up. See you next time!',
-    farewell: 'Meow! Thanks for adventuring with me. Have a lovely day, and see you next time!',
+    farewell: 'Thanks for adventuring with me. Have a lovely day, and see you next time!',
     reminder: 'Are you still there? Shall we keep adventuring or say goodbye?',
   },
 };
+const MAX_SPOKEN_CHARS = 1300; // 730-char passage plus title, choices and closing.
 const STOP = /^(?:(?:thôi|chào|ơi|ly ly(?: ơi)?)[,\s]+)*(?:tạm biệt|kết thúc(?: cuộc gọi)?|cúp máy|goodbye|bye|see you later|good night|chúc ngủ ngon|chúc ly ly ngủ ngon)(?:[,\s]+(?:em|ly ly|nhé|nha|ạ|đi|bye)){0,3}[.!?\s]*$/iu;
 
 function cleanSpokenChunk(part) {
@@ -38,7 +39,7 @@ function buildContext(history, userText) {
   return [...recent, { role: 'user', text: userText }];
 }
 
-export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idleMs = 12000, slowAcknowledgmentMs = 1300, onError, onTiming, clock = () => performance.now() }) {
+export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, idleMs = 12000, slowAcknowledgmentMs = 0, onError, onTiming, clock = () => performance.now() }) {
   let ready = false, closed = false, ending = false, turns = 0, active = null;
   let language = 'vi-VN', slowTimer, timing, clientEndAt, activeNarrativeStarted = false;
   const reportTiming = (event, value) => { try { onTiming?.(event, value); } catch { /* metrics never disrupt the call */ } };
@@ -54,11 +55,11 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idl
       active.abort();
       active = null;
       if (activeNarrativeStarted && activeContext && typeof heard === 'string' && heard.trim()) {
-        history = [...activeContext, { role: 'model', text: heard.trim().slice(0, 900) }];
+        history = [...activeContext, { role: 'model', text: heard.trim().slice(0, MAX_SPOKEN_CHARS) }];
       }
       activeContext = undefined; activeNarrativeStarted = false;
     } else if (history.at(-1)?.role === 'model') {
-      if (typeof heard === 'string' && heard.trim()) history.at(-1).text = heard.trim().slice(0, 900);
+      if (typeof heard === 'string' && heard.trim()) history.at(-1).text = heard.trim().slice(0, MAX_SPOKEN_CHARS);
       else history = history.slice(0, -2);
     }
   }
@@ -173,7 +174,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idl
     active = owner;
     const context = buildContext(history, text);
     activeContext = context; activeNarrativeStarted = false;
-    let pending = '', sent = '', acknowledged = false;
+    let pending = '', sent = '', acknowledged = false, paused = false;
     const current = () => active === owner && !closed;
     function firstText() {
       if (record.firstTextAt != null) return;
@@ -197,6 +198,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idl
         if (!current()) return;
         signal.throwIfAborted();
         if (rawPart?.goodbye) { stopHold(); useVoice(); return goodbye(); }
+        if (rawPart?.pause) { paused = true; continue; }
         if (typeof rawPart !== 'string' || !rawPart) continue;
         let part = cleanSpokenChunk(rawPart);
         if (acknowledged && !sent && !pending && next === 'vi-VN') {
@@ -210,14 +212,15 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idl
           activeNarrativeStarted = true; firstText(); emit(pending, false);
           sent += pending;
         }
-        const remaining = Math.max(0, 900 - sent.length);
+        const remaining = Math.max(0, MAX_SPOKEN_CHARS - sent.length);
         pending = clipOnBoundary(part, remaining);
-        if (sent.length + pending.length >= 900 || remaining === 0) break;
+        if (sent.length + pending.length >= MAX_SPOKEN_CHARS || remaining === 0) break;
       }
       if (!current()) return;
       if (!(sent + pending).trim()) throw new Error('empty');
       stopHold(); useVoice();
-      waitForSpeech('question');
+      if (!paused) waitForSpeech('question');
+      else clearWait();
       activeNarrativeStarted = true; firstText();
       reportTiming('reply_ready', { turn: record.turn, promptToReplyMs: Math.round(clock() - record.started), acknowledgment: acknowledged });
       emit(pending || ' ', true);
