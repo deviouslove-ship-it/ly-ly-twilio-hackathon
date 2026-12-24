@@ -14,7 +14,7 @@ const GREETING = 'Xin chào quý thính giả! Chào mừng đến với thế g
 const SPEECH_HINTS = [
   'Ly Ly', 'kể chuyện', 'câu chuyện mới', 'nhân vật', 'bối cảnh', 'thể loại',
   'cái đầu tiên', 'cái thứ hai', 'khoan', 'dừng lại', 'kể tiếp', 'tạm biệt',
-  'phiêu lưu', 'thám hiểm', 'trinh thám', 'nhắc lại lựa chọn', 'chọn số', 'chơi lại', 'gợi ý', 'túi đồ', 'tell a story', 'new adventure', 'the first one', 'the second one',
+  'giọng thì thầm', 'giọng vui vẻ', 'giọng buồn', 'kể nhẹ nhàng', 'kể hồi hộp', 'kể chậm', 'giọng bình thường', 'whisper', 'cheerful', 'sad', 'calm', 'phiêu lưu', 'thám hiểm', 'trinh thám', 'nhắc lại lựa chọn', 'chọn số', 'chơi lại', 'gợi ý', 'túi đồ', 'tell a story', 'new adventure', 'the first one', 'the second one',
   'wait', 'stop', 'keep going', 'goodbye',
 ].join(', ');
 
@@ -102,7 +102,8 @@ export function createLyLyServer(config, respond) {
         return plain(res, 403, 'forbidden');
       }
       const xml = new twilio.twiml.VoiceResponse();
-      const vietnamese = { ttsProvider: 'Google', voice: config.ttsVoice ?? DEFAULT_TTS_VOICE };
+      const provider = config.ttsProvider ?? 'Google';
+      const vietnamese = { ttsProvider: provider, voice: config.ttsVoice ?? DEFAULT_TTS_VOICE };
       const relay = xml.connect().conversationRelay({
         url: wsUrl,
         transcriptionProvider: 'Deepgram', speechModel: 'nova-3-general', transcriptionLanguage: 'multi',
@@ -111,13 +112,19 @@ export function createLyLyServer(config, respond) {
         welcomeGreeting: GREETING,
         welcomeGreetingInterruptible: 'speech', interruptible: 'speech',
         interruptSensitivity: 'medium',
-        events: 'speaker-events',
+        events: config.expressive ? 'speaker-events config-updated' : 'speaker-events',
         echoPromptFiltering: true,
         applicationReconnect: true,
         ...recognitionAttributes(config),
       });
       relay.language({ code: 'vi-VN', ...vietnamese });
-      relay.language({ code: 'en-US', ttsProvider: 'Google', voice: config.englishVoice ?? DEFAULT_ENGLISH_VOICE });
+      relay.language({ code: 'en-US', ttsProvider: provider, voice: config.englishVoice ?? DEFAULT_ENGLISH_VOICE });
+      // Twilio can preserve the connection when ElevenLabs experiences an outage.
+      if (config.expressive) {
+        const failover = relay.failover();
+        failover.language({ code:'vi-VN', ttsProvider:'Google', voice:DEFAULT_TTS_VOICE });
+        failover.language({ code:'en-US', ttsProvider:'Google', voice:DEFAULT_ENGLISH_VOICE });
+      }
       return respondHTTP(res, 200, 'text/xml; charset=utf-8', xml.toString());
     } catch (err) {
       console.error('[ly-ly-twilio] webhook error:', err instanceof Error ? err.message : 'bad_request');
@@ -154,7 +161,7 @@ export function createLyLyServer(config, respond) {
     const pingMs = config.pingMs ?? 20_000;
     let alive = true;
     ws.on('pong', () => { alive = true; });
-    const session = createSession({ respond: respond ?? createAdventureResponder({ interpret }), maxTurns: config.maxTurns, onTiming(event, ms) {
+    const session = createSession({ respond: respond ?? createAdventureResponder({ interpret }), maxTurns: config.maxTurns, expressive: config.expressive === true, onTiming(event, ms) {
       console.info('[ly-ly-npc-timing]', event, JSON.stringify(ms));
     }, send(message) {
       if (ws.readyState === WebSocket.OPEN) {

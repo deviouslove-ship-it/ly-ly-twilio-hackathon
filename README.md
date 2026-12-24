@@ -8,7 +8,7 @@ Twilio Programmable Voice connects the phone to Conversation Relay. The Node.js 
 
 You can start in English or Vietnamese, even during the greeting. The call requests [Deepgram Nova-3 multilingual recognition](https://developers.deepgram.com/changelog/2026/10/23) through Twilio with `speechModel="nova-3-general"` and `transcriptionLanguage="multi"`. Recognition stays multilingual from the first utterance through the end of the call.
 
-The greeting starts in Vietnamese, welcoming listeners to Ly Ly’s world of adventure and inviting them to choose the story’s world. The English invitation uses a separate text message tagged with `lang="en-US"`. Both parts allow interruptions. Google reads each reply using one of two voices.
+The greeting starts in Vietnamese, welcoming listeners to Ly Ly’s world of adventure and inviting them to choose the story’s world. The English invitation uses a separate text message tagged with `lang="en-US"`. Both parts allow interruptions. By default, Google Leda reads each reply using one of two language-specific voices. A separately opt-in ElevenLabs v4 evaluation profile can render expressive speech.
 
 | Detected language | Reply language | Default Google voice |
 | --- | --- | --- |
@@ -16,6 +16,14 @@ The greeting starts in Vietnamese, welcoming listeners to Ly Ly’s world of adv
 | `en` | US English (`en-US`) | `en-US-Chirp3-HD-Leda` |
 
 The server reads [Twilio's `prompt.lang` field](https://www.twilio.com/docs/voice/conversationrelay/websocket-messages#prompt-message) on each final utterance, prioritizing clear Vietnamese or English transcript evidence over a wrong tag. Gemini also reports the caller language, and a numeric answer keeps the previous voice. On a switch, a [language message](https://www.twilio.com/docs/voice/conversationrelay/dynamic-configuration#switch-languages) changes only `ttsLanguage`. Gemini continues the same story in the selected language. The latest scene, item labels and choices are bilingual, so repeating a scene or checking items does not require another model call.
+
+### Optional expressive voice evaluation (not the production default)
+
+Set `TTS_VOICE_PROFILE=elevenlabs-v4` in a **separate test deployment**. Twilio's published Vietnamese ElevenLabs voice ID `foH7s9fX31wFFH2yqrFa` with the `-v4` model suffix is used for both Vietnamese and English, keeping one speaker. No additional ElevenLabs API key is used by this application. Google Leda remains the default and is declared as the backup for both languages in Twilio's provider failover.
+
+Callers can request a whisper, happy, sad, suspenseful, calm, excited, slower, faster or natural delivery, including mid-story. The interpreter separates voice instructions from fictional actions; a style-only turn does not advance the world. A style persists for the call until it is changed. The server alone generates allowlisted audio tags; ElevenLabs v4 receives no SSML. If Twilio reports Google failover, future text has no ElevenLabs tags. An invalid provider/voice combination can still prevent setup; roll back with `TTS_VOICE_PROFILE=leda`.
+
+Current checks use mock Gemini/Twilio protocol messages. **Actual Vietnamese pronunciation, emotional sound, first-audio latency and any billing difference must be checked on a real test call before making v4 the production default.** See [QA-EMOTIVE-20261224.md](QA-EMOTIVE-20261224.md).
 
 ## Play naturally
 

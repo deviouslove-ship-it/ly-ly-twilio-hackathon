@@ -4,7 +4,7 @@ import { voiceSettings } from '../src/voice.js';
 
 export default function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-LyLy-Release', 'npc-welcome-leda-20261224');
+  res.setHeader('X-LyLy-Release', 'npc-emotive-v4-20261224');
   try {
     const config = recognitionSettings(process.env);
     res.setHeader('X-LyLy-Speech-Timeout-Ms',config.speechTimeout);
@@ -15,6 +15,8 @@ export default function handler(req, res) {
     res.setHeader('X-LyLy-TTS-Voice-VI',voices.ttsVoice);
     res.setHeader('X-LyLy-TTS-Voice-EN',voices.englishVoice);
     res.setHeader('X-LyLy-TTS-Profile',voices.voiceProfile);
+    res.setHeader('X-LyLy-TTS-Provider', voices.ttsProvider);
+    res.setHeader('X-LyLy-Emotive-TTS', String(voices.expressive));
   } catch { /* health validation below reports invalid settings */ }
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');

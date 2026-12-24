@@ -13,7 +13,7 @@ The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hac
 | `TWILIO_AUTH_TOKEN` | Auth token for the Twilio account/subaccount that owns the demo number. Never commit or paste the token into a public place. |
 | `GEMINI_API_KEY` | A separate Gemini key for the demo; set budget controls separately from the home project. |
 | `GEMINI_MODEL` | Optional; defaults to `gemini-3.5-flash-lite`. Change only after checking model access and streaming compatibility. |
-| `TTS_VOICE_PROFILE` | Default `leda`: `vi-VN-Chirp3-HD-Leda`, `en-US-Chirp3-HD-Leda`. Set `legacy` to roll back WaveNet; use `custom` to activate optional `TTS_VOICE` and `TTS_EN_VOICE`. |
+| `TTS_VOICE_PROFILE` | Default `leda`: `vi-VN-Chirp3-HD-Leda`, `en-US-Chirp3-HD-Leda`. Set `elevenlabs-v4` only on a separate evaluation deployment until audio acceptance; `leda` restores the original voice. Set `legacy` to roll back WaveNet; use `custom` to activate optional `TTS_VOICE` and `TTS_EN_VOICE`. |
 | `SPEECH_TIMEOUT_MS` | Optional end-of-speech timeout for both languages. Defaults to 1500 ms. Accepts 600–5000 or `auto`; with turn detection enabled, numeric values are floored at 1200 ms. |
 | `STT_TURN_DETECTION` | Optional; defaults to `true`. Enables audio-based end-of-turn detection with 500 ms minimum silence. Set `false` only to use the conventional configured timeout. |
 | `MAX_CALL_SECONDS` | Optional; defaults to 180. The Vercel adapter accepts 30–210; the relay Function gets 240 seconds including cleanup. |

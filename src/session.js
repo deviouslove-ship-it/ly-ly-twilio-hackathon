@@ -1,4 +1,5 @@
 import { resolveCallerLanguage } from './language.js';
+import { isDelivery, plainSpokenText, renderDelivery } from './voice.js';
 const ENGLISH_GREETING = 'Hi, welcome to Ly Ly’s world of adventure! I’m Ly Ly, your storytelling companion. Pick any theme, or let me invent a new adventure. Speak English or Vietnamese.';
 const MESSAGES = {
   'vi-VN': {
@@ -22,7 +23,7 @@ const MAX_SPOKEN_CHARS = 1300; // 730-char passage plus title, choices and closi
 const STOP = /^(?:(?:thôi|chào|ơi|ly ly(?: ơi)?)[,\s]+)*(?:tạm biệt|kết thúc(?: cuộc gọi)?|cúp máy|goodbye|bye|see you later|good night|chúc ngủ ngon|chúc ly ly ngủ ngon)(?:[,\s]+(?:em|ly ly|nhé|nha|ạ|đi|bye)){0,3}[.!?\s]*$/iu;
 
 function cleanSpokenChunk(part) {
-  return part.replace(/[*_`#]+/g, '');
+  return plainSpokenText(part.replace(/[*_`#]+/g, ''));
 }
 
 function clipOnBoundary(text, remaining) {
@@ -39,18 +40,31 @@ function buildContext(history, userText) {
   return [...recent, { role: 'user', text: userText }];
 }
 
-export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, idleMs = 12000, slowAcknowledgmentMs = 0, onError, onTiming, clock = () => performance.now() }) {
+export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, idleMs = 12000, slowAcknowledgmentMs = 0, expressive = false, onError, onTiming, clock = () => performance.now() }) {
   let ready = false, closed = false, ending = false, turns = 0, active = null;
   let language = 'vi-VN', slowTimer, timing, clientEndAt, activeNarrativeStarted = false;
   let partialCount = 0, longestPartial = 0;
+  let delivery = 'natural';
+  const voiceAvailable = { 'vi-VN':expressive, 'en-US':expressive };
   const reportTiming = (event, value) => { try { onTiming?.(event, value); } catch { /* metrics never disrupt the call */ } };
   let history = [], activeContext;
   let timer, phase, callerSpeaking = false, farewellSpeaking = false;
   const logError = onError ?? ((code, detail) => {
     console.error(`[ly-ly-twilio] ${code}${detail ? ': ' + detail : ''}`);
   });
-  const emit = (token, last) => send({ type: 'text', token, last, interruptible: true });
+  const emit = (token, last) => send({ type: 'text', token:plainSpokenText(token), last, interruptible: true });
+  const emitNarration = (token, last) => send({ type:'text', token:renderDelivery(token,delivery,voiceAvailable[language]), last, interruptible:true });
+  function updateVoice(message) {
+    const updates = message.value?.language;
+    for (const entry of Array.isArray(updates) ? updates : updates ? [updates] : []) {
+      if (!entry || !Object.hasOwn(voiceAvailable,entry.code) || typeof entry.ttsProvider !== 'string') continue;
+      // After provider failover, do not pronounce ElevenLabs tags in Google speech.
+      if (entry.ttsProvider.toLowerCase() !== 'elevenlabs') voiceAvailable[entry.code] = false;
+      else if (typeof entry.voice === 'string') voiceAvailable[entry.code] = expressive && /-v4(?:_turbo)?(?:-|$)/.test(entry.voice);
+    }
+  }
   function interrupt(heard) {
+    if (typeof heard === 'string') heard = plainSpokenText(heard);
     clearTimeout(slowTimer); slowTimer = undefined; timing = undefined;
     if (active) {
       active.abort();
@@ -98,6 +112,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, id
   }
   async function onMessage(message) {
     if (!message || closed || ending) return;
+    if (message.type === 'info' && message.name === 'configUpdated') { updateVoice(message); return; }
     if (message.type === 'setup') {
       if (!ready && typeof message.callSid === 'string' && message.callSid.startsWith('CA')) {
         ready = true;
@@ -209,6 +224,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, id
         signal.throwIfAborted();
         if (rawPart?.goodbye) { stopHold(); useVoice(); return goodbye(); }
         if (rawPart?.pause) { paused = true; continue; }
+        if (rawPart && typeof rawPart === 'object' && isDelivery(rawPart.delivery)) { delivery = rawPart.delivery; continue; }
         if (typeof rawPart !== 'string' || !rawPart) continue;
         let part = cleanSpokenChunk(rawPart);
         if (acknowledged && !sent && !pending && next === 'vi-VN') {
@@ -219,7 +235,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, id
         if (!pending && !part.trim()) continue;
         stopHold(); useVoice();
         if (pending) {
-          activeNarrativeStarted = true; firstText(); emit(pending, false);
+          activeNarrativeStarted = true; firstText(); emitNarration(pending, false);
           sent += pending;
         }
         const remaining = Math.max(0, MAX_SPOKEN_CHARS - sent.length);
@@ -233,7 +249,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, id
       else clearWait();
       activeNarrativeStarted = true; firstText();
       reportTiming('reply_ready', { turn: record.turn, promptToReplyMs: Math.round(clock() - record.started), acknowledgment: acknowledged });
-      emit(pending || ' ', true);
+      emitNarration(pending || ' ', true);
       history = [...context, { role: 'model', text: (sent + pending).trim() }];
     } catch (err) {
       if (!current()) return;
