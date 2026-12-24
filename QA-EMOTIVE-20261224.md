@@ -1,5 +1,7 @@
 # Ly Ly Storytelling — kiểm định giọng cảm xúc, 24/12/2026
 
+> Lịch sử đợt thử. Kể từ 20:31 ngày 24/12, giữ Leda và tắt thử ElevenLabs; xem báo cáo hiện hành [QA-LEDA-EMOTION-20261224.md](QA-LEDA-EMOTION-20261224.md). Không thực hiện chỉ dẫn bật thử cũ.
+
 ## Phạm vi và trạng thái
 - Bản thử nghiệm xuất phát từ main `99a67fad0107a20be749972c6d5ee7905eb90bb4`. Không đổi số gọi, cấu hình giọng mặc định Leda/Kore, hay Track Quán. Chỉ kích hoạt thử ElevenLabs khi người dùng chủ động nói “Ly Ly, thử giọng mới” trong cuộc gọi kể chuyện. Nói “Ly Ly, trở về giọng cũ” để khôi phục.
 - Profile mới `elevenlabs-v4`: voice ID mặc định vi-VN do Twilio công bố `foH7s9fX31wFFH2yqrFa`, cùng một speaker và đuôi `-v4` ở vi-VN/en-US. Giữ Leda ở cả hai ngôn ngữ khi failover; xử lý `configUpdated` để ngừng đưa audio tags khi giọng Google đang hoạt động. Profile mặc định vẫn là `leda`. Không SSML, không key ElevenLabs bổ sung.

@@ -235,7 +235,8 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, id
       send({ type: 'language', ttsLanguage: language });
     };
     if (STOP.test(text)) { useVoice(); return goodbye(); }
-    const command=trialAllowed?trialCommand(text):undefined;
+    const command=trialCommand(text);
+    if(command && !trialAllowed) { useVoice(); trialReply('Dạ, em giữ giọng Ly Ly cũ. Quý khách có thể yêu cầu em kể nhẹ nhàng, vui vẻ, buồn hoặc hồi hộp theo mạch câu chuyện.','I’m keeping my original voice. You can still ask me to tell the story more gently, joyfully, sadly, or suspensefully.'); return; }
     if(command) {
       useVoice();
       if(command==='start' && trial==='off') enableTrial();
@@ -276,7 +277,7 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 15000, id
       if (slowTimer === holdTimer) slowTimer = undefined;
     };
     try {
-      for await (const rawPart of respond(context, signal, next, selectLanguage)) {
+      for await (const rawPart of respond(context, signal, next, selectLanguage, { expressive: voiceAvailable[next] === true })) {
         if (!current()) return;
         signal.throwIfAborted();
         if (rawPart?.goodbye) { stopHold(); useVoice(); return goodbye(); }

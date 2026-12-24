@@ -14,7 +14,7 @@ const GREETING = 'Xin chào quý thính giả! Chào mừng đến với thế g
 const SPEECH_HINTS = [
   'Ly Ly', 'kể chuyện', 'câu chuyện mới', 'nhân vật', 'bối cảnh', 'thể loại',
   'cái đầu tiên', 'cái thứ hai', 'khoan', 'dừng lại', 'kể tiếp', 'tạm biệt',
-  'thử giọng mới', 'trở về giọng cũ', 'giọng thì thầm', 'giọng vui vẻ', 'giọng buồn', 'kể nhẹ nhàng', 'kể hồi hộp', 'kể chậm', 'giọng bình thường', 'whisper', 'cheerful', 'sad', 'calm', 'phiêu lưu', 'thám hiểm', 'trinh thám', 'nhắc lại lựa chọn', 'chọn số', 'chơi lại', 'gợi ý', 'túi đồ', 'tell a story', 'new adventure', 'the first one', 'the second one',
+  'giọng thì thầm', 'giọng vui vẻ', 'giọng buồn', 'kể nhẹ nhàng', 'kể hồi hộp', 'kể chậm', 'giọng bình thường', 'whisper', 'cheerful', 'sad', 'calm', 'phiêu lưu', 'thám hiểm', 'trinh thám', 'nhắc lại lựa chọn', 'chọn số', 'chơi lại', 'gợi ý', 'túi đồ', 'tell a story', 'new adventure', 'the first one', 'the second one',
   'wait', 'stop', 'keep going', 'goodbye',
 ].join(', ');
 
@@ -36,7 +36,7 @@ export function settings(env) {
   const rawModel = typeof env.GEMINI_MODEL === 'string' ? env.GEMINI_MODEL.trim() : '';
   const voices = voiceSettings(env);
   // Only the storytelling project opts into explicitly requested, per-call trials.
-  const voiceTrial = voices.ttsProvider === 'Google' && String(env.TTS_VOICE_TRIAL_ENABLED ?? 'true').toLowerCase() !== 'false';
+  const voiceTrial = voices.ttsProvider === 'Google' && String(env.TTS_VOICE_TRIAL_ENABLED ?? 'false').toLowerCase() === 'true';
   const recognition = recognitionSettings(env);
   return {
     origin: url.origin, authToken,

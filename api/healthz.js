@@ -4,7 +4,7 @@ import { voiceSettings } from '../src/voice.js';
 
 export default function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-LyLy-Release', 'npc-voice-trial-20261224');
+  res.setHeader('X-LyLy-Release', 'npc-leda-emotion-20261224');
   try {
     const config = recognitionSettings(process.env);
     res.setHeader('X-LyLy-Speech-Timeout-Ms',config.speechTimeout);
@@ -17,7 +17,7 @@ export default function handler(req, res) {
     res.setHeader('X-LyLy-TTS-Profile',voices.voiceProfile);
     res.setHeader('X-LyLy-TTS-Provider', voices.ttsProvider);
     res.setHeader('X-LyLy-Emotive-TTS', String(voices.expressive));
-    res.setHeader('X-LyLy-Voice-Trial', String(voices.ttsProvider === 'Google' && String(process.env.TTS_VOICE_TRIAL_ENABLED ?? 'true').toLowerCase() !== 'false'));
+    res.setHeader('X-LyLy-Voice-Trial', String(voices.ttsProvider === 'Google' && String(process.env.TTS_VOICE_TRIAL_ENABLED ?? 'false').toLowerCase() === 'true'));
   } catch { /* health validation below reports invalid settings */ }
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');

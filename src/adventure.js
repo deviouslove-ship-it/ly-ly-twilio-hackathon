@@ -136,7 +136,7 @@ function stateContext(w) {
 // reactions. No fixed scene tree or answers are installed in this code.
 export function createAdventureResponder({ interpret }) {
   let w = fresh(), lastPassage, paused, delivery = 'natural';
-  return async function* respond(history, signal, initialLanguage, selectLanguage) {
+  return async function* respond(history, signal, initialLanguage, selectLanguage, speech = {}) {
     const raw = history.at(-1)?.text ?? '';
     const local = localAction(raw, w.scene?.choices ?? []);
     let intent = local.intent, proposal, selected = initialLanguage;
@@ -163,7 +163,7 @@ export function createAdventureResponder({ interpret }) {
       try {
         proposal = await interpret(raw, signal, { world: stateContext(w),
           selectedChoice: local.selectedChoice, selectedAction: local.selectedChoice ? w.scene.choices[local.selectedChoice - 1] : undefined,
-          languageHint: initialLanguage, currentDelivery:delivery,
+          languageHint: initialLanguage, currentDelivery:delivery, expressiveVoice:speech.expressive === true,
           heardNarration: history.slice(0,-1).findLast(m=>m.role==='model')?.text });
         signal.throwIfAborted();
         intent = proposal?.intent;
@@ -193,7 +193,19 @@ export function createAdventureResponder({ interpret }) {
         return;
       }
       // Voice-only changes neither advance the plot nor consume the current choice.
-      yield prompt(say('Dạ, em đổi cách kể theo ý quý khách nhé.', 'Of course, I’ll change the way I tell it.'));
+      const descriptions = {
+        natural: ['tự nhiên như bình thường','naturally, as before'],
+        whisper: ['nhẹ nhàng, kín đáo như đang chia sẻ bí mật','gently, as if sharing a secret'],
+        happy: ['tươi vui, sinh động','brightly and joyfully'],
+        sad: ['dịu dàng, chậm rãi và sâu lắng','gently, slowly and thoughtfully'],
+        suspense: ['hồi hộp, có những khoảng nghỉ đúng lúc','with suspense and well-timed pauses'],
+        calm: ['êm dịu và bình tĩnh','softly and calmly'],
+        excited: ['hào hứng, đầy năng lượng','with excitement and energy'],
+        slow: ['chậm rãi, rõ từng ý','slowly and clearly'],
+        fast: ['gọn gàng, nhanh nhịp hơn','with a brisker rhythm'],
+      };
+      const [vi,en] = descriptions[delivery] ?? descriptions.natural;
+      yield prompt(say('Dạ, em sẽ kể '+vi+' nhé.', 'Of course, I’ll tell it '+en+'.'));
       return;
     }
     if (intent === 'goodbye') { yield { goodbye: true }; return; }
@@ -249,6 +261,13 @@ export function createAdventureResponder({ interpret }) {
       yield prompt(w.scene?.hint?.[lang] ? voiceText(w.scene.hint[lang], lang) : say('Quý khách có thể chọn thể loại, nhân vật hoặc bối cảnh yêu thích.', 'You can choose your favourite genre, characters, or setting.')); return;
     }
     if (intent === 'help') { yield prompt(say('Quý khách có thể nói số thứ tự, nghĩ hành động riêng hoặc yêu cầu em đổi giọng kể. Hỏi gợi ý, kiểm tra túi đồ, nhắc lại, chơi lại hoặc tạm biệt bất cứ lúc nào.', 'Say a choice number, invent an action or ask me to change my delivery. Ask for a hint, inventory, repeat, restart or goodbye at any time.')); return; }
-    yield prompt(w.scene?.narration[lang] ? voiceText(w.scene.narration[lang], lang) : say('Em đang chờ câu chuyện của quý khách.', 'I’m waiting for your story.'));
+    let replay = w.scene?.narration[lang];
+    if (intent === 'repeat' && w.scene && isDelivery(proposal?.delivery) && proposal?.deliveryReplay) {
+      try {
+        const restyled = pair(proposal.deliveryReplay,730);
+        if (['vi','en'].every(k => restyled[k].length >= Math.min(120,w.scene.narration[k].length*0.65))) replay=restyled[lang];
+      } catch { /* Use known original passage if the restyling is invalid. */ }
+    }
+    yield prompt(replay ? voiceText(replay, lang) : say('Em đang chờ câu chuyện của quý khách.', 'I’m waiting for your story.'));
   };
 }

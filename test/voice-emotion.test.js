@@ -226,7 +226,8 @@ test('voice trial is contained to one call and configurable off, no default prov
   await first.onMessage(prompt('Kể vui'));
   await second.onMessage(prompt('Kể vui'));
   assert.match(a.at(-1).token,/^\[cheerful\]/);assert.equal(b.at(-1).token,'Vui quá!');
-  assert.equal(vercelSettings(env).voiceTrial,true);assert.equal(vercelSettings(env).ttsProvider,'Google');
+  assert.equal(vercelSettings(env).voiceTrial,false);assert.equal(vercelSettings(env).ttsProvider,'Google');
+  assert.equal(vercelSettings({...env,TTS_VOICE_TRIAL_ENABLED:'true'}).voiceTrial,true);
   assert.equal(vercelSettings({...env,TTS_VOICE_TRIAL_ENABLED:'false'}).voiceTrial,false);
   first.close();second.close();
 });
@@ -244,7 +245,7 @@ test('provider failure after successful trial restores original Google voice and
 
 test('signed production-compatible Leda webhook enables config event and only explicit test request changes provider',async t=>{
   const {WebSocket}=await import('ws');
-  const cfg=vercelSettings(env);
+  const cfg=vercelSettings({...env,TTS_VOICE_TRIAL_ENABLED:'true'});
   const {createLyLyServer}=await import('../src/server.js');
   let modelTurns=0;
   const {server,sockets}=createLyLyServer(cfg,async function*(){modelTurns++;yield {delivery:'happy'};yield 'Dạ, vui quá ạ!';});
@@ -266,4 +267,51 @@ test('signed production-compatible Leda webhook enables config event and only ex
   pending=once(ws,'message');ws.send(JSON.stringify(event('vi-VN','elevenlabs',DEFAULT_EMOTIVE_VOICE)));assert.match(JSON.parse((await pending)[0]).token,/đã bật giọng thử mới/);
   pending=once(ws,'message');ws.send(JSON.stringify(prompt('Kể thêm đi')));assert.match(JSON.parse((await pending)[0]).token,/^\[cheerful\]/);
   ws.close();await once(ws,'close');
+});
+
+test('production Leda never switches provider for trial command and preserves expressive wording without tags',async()=>{
+  const sent=[],ctxs=[];
+  const respond=createAdventureResponder({interpret:async(text,signal,ctx)=>{
+    ctxs.push(ctx);
+    if(ctx.world.step===0)return {intent:'advance',language:'vi',delivery:'whisper',scene:scene(true)};
+    if(text==='Đổi sang giọng buồn nhé')return {intent:'delivery',language:'vi',delivery:'sad'};
+    if(text==='Kể lại bằng giọng vui nhé')return {intent:'repeat',language:'vi',delivery:'happy',
+      deliveryReplay:pair('Ôi, thật vui biết bao! Chiếc đèn soi sáng lối rừng xanh thẳm. Mình nghe gió qua kẽ lá và thấy chú cú đang đợi bên hồ.','How wonderful! The lantern lights the green trail. We hear the wind through the leaves and see the owl waiting by the lake.')};
+    return {intent:'advance',language:'vi',scene:scene()};
+  }});
+  const s=createSession({send:m=>sent.push(m),respond});
+  await s.onMessage(setup);sent.length=0;
+  const say=async(text)=>{await s.onMessage(prompt(text));return sent.at(-1).token;};
+  assert.match(await say('Ly Ly thử giọng mới'),/giữ giọng Ly Ly cũ/);
+  assert.equal(ctxs.length,0);assert.ok(!sent.some(m=>m.type==='config'));
+  assert.match(await say('Kể chuyện thì thầm về rừng'),/Khu rừng cổ tích/);
+  assert.equal(ctxs[0].expressiveVoice,false);
+  assert.match(await say('Đổi sang giọng buồn nhé'),/dịu dàng, chậm rãi và sâu lắng/);
+  assert.match(await say('Kể lại bằng giọng vui nhé'),/Ôi, thật vui biết bao!/);
+  await say('Anh chọn số 1');
+  assert.deepEqual(ctxs.map(x=>x.world.step),[0,1,1,1]);assert.equal(ctxs.at(-1).selectedChoice,1);
+  assert.ok(!sent.some(m=>m.type==='config'||m.type==='text'&&/\[|<prosody/i.test(m.token)));
+  s.close();
+});
+
+test('invalid retelling does not change story, and Gemini prompt sets truthful Leda style controls',async()=>{
+  let req;
+  const interpreter=createAdventureInterpreter({apiKey:'fake',model:'gemini-3.5-flash-lite',fetchImpl:async(_url,opt)=>{
+    req=JSON.parse(opt.body);
+    return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify({intent:'delivery',language:'vi',delivery:'sad'})}]}}]})+'\n\n');
+  }});
+  await interpreter('Em kể buồn đi nhé',new AbortController().signal,{world:{step:1},currentDelivery:'natural',expressiveVoice:false});
+  assert.match(req.systemInstruction.parts[0].text,/never promise literal whispering/);
+  assert.match(req.systemInstruction.parts[0].text,/Vietnamese tonal marks/);
+  assert.equal(JSON.parse(req.contents[0].parts[0].text).expressiveVoice,false);
+  assert.ok(req.generationConfig.responseSchema.properties.deliveryReplay);
+  const out=[];
+  const responder=createAdventureResponder({interpret:async(text,_signal,ctx)=>ctx.world.step===0
+    ? {intent:'advance',language:'vi',scene:scene(true)}
+    : {intent:'repeat',language:'vi',delivery:'calm',deliveryReplay:pair('<prosody>bad</prosody>','invalid')}});
+  const s=createSession({send:m=>out.push(m),respond:responder});
+  await s.onMessage(setup);await s.onMessage(prompt('Kể chuyện'));
+  await s.onMessage(prompt('Kể lại bình tĩnh hơn'));
+  assert.match(out.at(-1).token,/Mình nghe gió thì thầm qua kẽ lá/);
+  assert.doesNotMatch(out.at(-1).token,/prosody/);s.close();
 });
