@@ -6,16 +6,24 @@ const META = ['pause','repeat', 'hint', 'inventory', 'help', 'restart', 'thanks'
 const validId = id => typeof id === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(id);
 const fresh = () => ({ step: 0, status: 'ongoing', inventory: {}, events: [], offTopic: 0, scene: null });
 
+// Parse only a complete, affirmative ordinal-selection utterance. A number
+// inside a question, negation, conditional or custom action is not a choice.
+const VI_ORDINAL = '(?:\\d{1,3}|mot|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi|nhat|nhi|dau tien)';
+const EN_ORDINAL = '(?:\\d{1,3}(?:st|nd|rd|th)?|one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|fourth|fifth)';
+const viChoice = new RegExp('^(?:ly ly(?: oi)? )?(?:(?:da|vang|ok|okay) )?(?:(?:anh|chi|em|toi|minh|chung toi|chung minh|quy khach|con|chau) )?(?:(?:muon|se|quyet dinh) )?(?:(?:chon|lay|quyet dinh chon|lua chon|di theo|theo) )?(?:(?:phuong an|lua chon|cach|cai|y|muc|dap an|so) )?(?:(?:thu|so) )?('+VI_ORDINAL+')(?: (?:nhe|nha|a|di|voi|em|ly ly|luon|thoi|nhe em|nha em|a em)){0,3}$');
+const enChoice = new RegExp('^(?:ly ly )?(?:(?:yes|okay|ok|sure) )?(?:(?:i|we) )?(?:(?:would like to|want to|will|d like to|ll) )?(?:(?:choose|pick|take|go with|select|prefer) )?(?:the )?(?:(?:option|choice) )?(?:number )?('+EN_ORDINAL+')(?: (?:one|option|choice))?(?: (?:please|thanks|then|ly ly)){0,2}$');
+const ordinalValues = {mot:1,nhat:1,'dau tien':1,hai:2,nhi:2,ba:3,bon:4,tu:4,nam:5,sau:6,bay:7,tam:8,chin:9,muoi:10,
+  one:1,first:1,two:2,second:2,three:3,third:3,four:4,fourth:4,five:5,fifth:5,six:6,seven:7,eight:8,nine:9,ten:10};
 function localAction(text, choices) {
   const t = NORMAL(text);
   if (!t) return { intent: 'unclear' };
-  const ordinal = [
-    /^(?:1|one|first|the first one|cai dau tien|thu nhat|so mot|mot)$/,
-    /^(?:2|two|second|the second one|cai thu hai|thu hai|so hai|hai)$/,
-    /^(?:3|three|third|the third one|cai thu ba|thu ba|so ba|ba)$/,
-  ].findIndex(re => re.test(t));
-  if (ordinal >= 0) {
-    return choices?.[ordinal] ? { selectedChoice: ordinal + 1 } : { intent: 'unclear' };
+  // A question mark is meaningful even when NORMAL removes punctuation.
+  const match = !/[?？]/u.test(text) && (viChoice.exec(t) || enChoice.exec(t));
+  if (match) {
+    const value = match[1];
+    const ordinal = /^\d/.test(value) ? parseInt(value,10) : ordinalValues[value];
+    return Number.isInteger(ordinal) && ordinal >= 1 && choices?.[ordinal-1]
+      ? { selectedChoice: ordinal } : { intent: 'unclear' };
   }
   const commands = {
     pause: /^(?:ly ly )?(?:tam dung|tam ngung|dung(?: lai| ke chuyen| ke| noi)?|ngung(?: ke| noi)?|im lang|giu im lang|pause|stop for now|wait a moment)(?: nhe| a| di| nha)?$/,
@@ -153,7 +161,8 @@ export function createAdventureResponder({ interpret }) {
       // can request restart; the player may also say "start again".
       try {
         proposal = await interpret(raw, signal, { world: stateContext(w),
-          selectedChoice: local.selectedChoice, languageHint: initialLanguage,
+          selectedChoice: local.selectedChoice, selectedAction: local.selectedChoice ? w.scene.choices[local.selectedChoice - 1] : undefined,
+          languageHint: initialLanguage,
           heardNarration: history.slice(0,-1).findLast(m=>m.role==='model')?.text });
         signal.throwIfAborted();
         intent = proposal?.intent;

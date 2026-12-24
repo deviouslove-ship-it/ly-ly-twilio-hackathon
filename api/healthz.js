@@ -4,7 +4,7 @@ import { voiceSettings } from '../src/voice.js';
 
 export default function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-LyLy-Release', 'npc-stt-leda-20261224');
+  res.setHeader('X-LyLy-Release', 'npc-choice-leda-20261224');
   try {
     const config = recognitionSettings(process.env);
     res.setHeader('X-LyLy-Speech-Timeout-Ms',config.speechTimeout);

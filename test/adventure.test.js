@@ -203,8 +203,18 @@ test('Gemini structured stream uses dynamic world, language and choice without k
 test('production socket path invokes the real adventure responder and receives dynamic model text', async t => {
   const origin = 'https://lyly.example.com', authToken = 'test-secret';
   const p = longProposal({ initial: arc('Mystery planet', 'Find robot'), language: 'en' });
+  const requests = [];
   const {server,sockets} = createLyLyServer({ origin, authToken, maxCalls: 1, maxTurns: 18, callMs: 30000, apiKey: 'test-key', model: 'gemini-3.5-flash-lite',
-    fetchImpl: async () => new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(p) }] } }] }) + '\n\n') });
+    fetchImpl: async (_url, opt) => {
+      const ctx = JSON.parse(JSON.parse(opt.body).contents[0].parts[0].text);
+      requests.push(ctx);
+      const result = ctx.world.step === 0 ? p : ctx.selectedChoice === 1
+        ? longProposal({language:'vi',narration:pair(
+          'Mình rẽ trái vào hành lang. Robot bật đèn soi đường và phát hiện một lối đi hẹp phía trước. Bên cạnh là chiếc bản đồ có ký hiệu lạ. Sau khi quan sát kỹ, mình nhận ra có hai đường dẫn đến đích. Một tiếng chuông vang lên từ phía xa.',
+          'We turn left into the corridor. The robot switches on its lamp and discovers a narrow passage. A map with unusual markings lies nearby. After a closer look, we notice two paths toward our destination. A bell rings in the distance.')})
+        : {intent:'unclear',language:'vi'};
+      return new Response('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] }) + '\n\n');
+    } });
   server.listen(0,'127.0.0.1');
   t.after(async () => { for(const ws of sockets.clients) ws.terminate(); sockets.close(); await new Promise(r=>server.close(r)); });
   await once(server,'listening');
@@ -219,7 +229,16 @@ test('production socket path invokes the real adventure responder and receives d
   });
   ws.send(JSON.stringify({type:'prompt',voicePrompt:'a science fiction mystery',lang:'en',last:true}));
   assert.match((await spoken).token,/Mystery planet.*A robot appears/);
-  assert.equal(messages[0].ttsLanguage,'en-US'); ws.close();
+  assert.equal(messages[0].ttsLanguage,'en-US');
+  const next = new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('no selected choice reply')),2000);
+    ws.on('message',raw=>{const m=JSON.parse(raw);if(m.type==='text'&&m.last){clearTimeout(timer);resolve(m);}});
+  });
+  ws.send(JSON.stringify({type:'prompt',voicePrompt:'Anh chọn số 1',lang:'en',last:true}));
+  assert.match((await next).token,/Mình rẽ trái.*Quý khách chọn/);
+  assert.equal(requests.at(-1).selectedChoice,1);
+  assert.deepEqual(requests.at(-1).selectedAction,p.scene.choices[0]);
+  ws.close();
 });
 
 test('clear caller language wins over both wrong STT and wrong model language', async () => {
@@ -438,3 +457,73 @@ test('pause keeps the call and resumes from the heard passage, not a fresh story
   assert.equal(generated,1);
   a.close();
 });
+
+test('natural affirmative numbered selections resolve the current dynamic option, not an exact phrase', async () => {
+  const variants = [
+    ['Anh chọn 1',1], ['Anh chọn số 1',1], ['Anh chọn số một nhé',1],
+    ['Dạ, mình chọn phương án thứ hai nha.',2], ['Ly Ly ơi, tôi muốn chọn cách thứ ba',3],
+    ['chọn 2',2], ['cái đầu tiên',1], ['số 3',3], ['2',2],
+    ['I choose number two',2], ['the first one',1], ['I’ll take option number three please',3],
+    ['Anh chọn phương án 2',2], ['Em lấy cái thứ hai đi',2], ['anh chọn số hai em',2],
+  ];
+  for (const [utterance,number] of variants) {
+    const contexts=[];
+    const choices=[pair('bay theo đàn chim','follow the flock'),pair('về phía hồ','toward the lake'),pair('bay lên núi','fly toward the mountain')];
+    const a=harness(async (text,signal,ctx)=>{
+      contexts.push(ctx);
+      if(!ctx.world.step) return longProposal({initial:arc('Cánh chim','Khám phá'),choices});
+      if(ctx.selectedChoice!==number) return {intent:'unclear',language:'neutral'};
+      return longProposal({choices});
+    });
+    try {
+      await a.start(); await a.say('Kể chuyện về chim','vi');
+      const reply=await a.say(utterance, 'en'); // intentionally unreliable STT tag
+      assert.equal(contexts.at(-1).selectedChoice,number,utterance);
+      assert.deepEqual(contexts.at(-1).world.currentChoices[number-1],choices[number-1],utterance);
+      assert.doesNotMatch(reply,/chưa nghe rõ|missed that/,utterance);
+    } finally { a.close(); }
+  }
+});
+test('ordinal selection does not force choices for unrelated numbers, negations, questions or alternatives',async()=>{
+  const seen=[];
+  const a=harness(async(text,signal,ctx)=>{
+    seen.push(ctx);
+    if(!ctx.world.step) return longProposal({initial:arc('Rừng','Tìm bạn')});
+    return {intent:'unclear',language:'neutral'};
+  });
+  try{
+    await a.start();
+    await a.say('Anh chọn số 1'); assert.equal(seen.length,0,'no choices before story');
+    await a.say('Kể chuyện về rừng');
+    for(const text of ['Anh chọn 3','chọn số 9','0','I choose option four']){
+      const before=seen.length; await a.say(text); assert.equal(seen.length,before,text);
+    }
+    for(const text of ['Anh không chọn 1','Phương án 1 là gì?','Anh chọn 1 hay 2','Nếu chọn 2 thì sao','Anh muốn tìm 2 chìa khóa','Anh chọn 1 hay tự nghĩ','Anh chọn 1 rồi bay qua sông','I do not choose one','What is option 2?']){
+      await a.say(text);assert.equal(seen.at(-1).selectedChoice,undefined,text);
+      assert.equal(seen.at(-1).world.step,1,text);
+    }
+  }finally{a.close();}
+});
+test('structured interpreter treats a valid server-selected option as an advance and retries a misclassification once',async()=>{
+  const calls=[];
+  const choices=[pair('bay tới hồ','fly to the lake'),pair('theo đàn chim','follow the flock')];
+  const initial=longProposal({initial:arc('Chuyến bay','Khám phá'),choices});
+  const follow=longProposal({choices});
+  const interpret=createAdventureInterpreter({apiKey:'fake',model:'gemini-3.5-flash-lite',fetchImpl:async(url,opt)=>{
+    const input=JSON.parse(JSON.parse(opt.body).contents[0].parts[0].text);calls.push(input);
+    const result=calls.length===1?initial:calls.length===2?{intent:'unclear',language:'vi'}:follow;
+    return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]})+'\n\n');
+  }});
+  const a=harness(interpret);
+  try{
+    await a.start();await a.say('Kể chuyện về chim');
+    const reply=await a.say('Anh chọn số 1','en');
+    assert.equal(calls.length,3);
+    assert.equal(calls[1].selectedChoice,1);
+    assert.deepEqual(calls[1].selectedAction,choices[0]);
+    assert.equal(calls[2].selectedChoice,1);
+    assert.match(calls[2].qualityFeedback,/server-validated/);
+    assert.doesNotMatch(reply,/chưa nghe rõ|missed that/);
+  }finally{a.close();}
+});
+
