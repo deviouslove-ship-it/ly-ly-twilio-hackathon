@@ -13,7 +13,8 @@ The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hac
 | `TWILIO_AUTH_TOKEN` | Auth token for the Twilio account/subaccount that owns the demo number. Never commit or paste the token into a public place. |
 | `GEMINI_API_KEY` | A separate Gemini key for the demo; set budget controls separately from the home project. |
 | `GEMINI_MODEL` | Optional; defaults to `gemini-3.5-flash-lite`. Change only after checking model access and streaming compatibility. |
-| `TTS_VOICE_PROFILE` | Default `leda`: `vi-VN-Chirp3-HD-Leda`, `en-US-Chirp3-HD-Leda`. Set `legacy` to roll back WaveNet; use `custom` to activate optional `TTS_VOICE` and `TTS_EN_VOICE`. |
+| `TTS_VOICE_PROFILE` | Default `leda`: `vi-VN-Chirp3-HD-Leda`, `en-US-Chirp3-HD-Leda`. Set `elevenlabs-v4` only on a separate evaluation deployment until audio acceptance; `leda` restores the original voice. Set `legacy` to roll back WaveNet; use `custom` to activate optional `TTS_VOICE` and `TTS_EN_VOICE`. |
+| `TTS_VOICE_TRIAL_ENABLED` | Optional; defaults to true for Google profiles. Set false to disable per-call opt-in without changing Leda. |
 | `SPEECH_TIMEOUT_MS` | Optional end-of-speech timeout for both languages. Defaults to 1500 ms. Accepts 600–5000 or `auto`; with turn detection enabled, numeric values are floored at 1200 ms. |
 | `STT_TURN_DETECTION` | Optional; defaults to `true`. Enables audio-based end-of-turn detection with 500 ms minimum silence. Set `false` only to use the conventional configured timeout. |
 | `MAX_CALL_SECONDS` | Optional; defaults to 180. The Vercel adapter accepts 30–210; the relay Function gets 240 seconds including cleanup. |
@@ -21,7 +22,7 @@ The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hac
 
 ## 2. Verify the public endpoints
 
-Confirm that Vercel has completed the production deployment for the pushed commit. Run these checks from the repo without credentials.
+For the emotion evaluation branch, inspect the isolated preview deployment before any production change. For an approved production release, confirm that Vercel completed the deployment for that commit. Run these checks from the repo without credentials.
 
 ```sh
 npm ci
@@ -29,7 +30,7 @@ npm test
 npm run check:vercel -- https://ly-ly-twilio-hackathon.vercel.app
 ```
 
-The smoke check expects `GET /api/healthz` to return 200 with configuration present (the current choice-recognition release has header `X-LyLy-Release: npc-choice-leda-20261224`) and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. The health header `X-LyLy-Speech-Timeout-Ms` reports the effective non-secret endpointing setting. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Server logs contain numeric `first_text`, `reply_ready` and `first_playback` timing events; distinguish the first neutral acknowledgment from the actual scene response. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
+The smoke check expects `GET /api/healthz` to return 200 with configuration present (prior production baseline reports `npc-welcome-leda-20261224`; new opt-in trial release reports `npc-voice-trial-20261224`, with `X-LyLy-TTS-Profile: leda`, `X-LyLy-Emotive-TTS: false`, and `X-LyLy-Voice-Trial: true` expected. This means only explicit in-call trial commands can switch TTS) and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. The health header `X-LyLy-Speech-Timeout-Ms` reports the effective non-secret endpointing setting. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Server logs contain numeric `first_text`, `reply_ready` and `first_playback` timing events; distinguish the first neutral acknowledgment from the actual scene response. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
 
 ## 3. Verify the existing Twilio connection
 
