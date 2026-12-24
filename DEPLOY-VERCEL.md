@@ -21,7 +21,7 @@ The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hac
 
 ## 2. Verify the public endpoints
 
-Confirm that Vercel has completed the production deployment for the pushed commit. Run these checks from the repo without credentials.
+For the emotion evaluation branch, inspect the isolated preview deployment before any production change. For an approved production release, confirm that Vercel completed the deployment for that commit. Run these checks from the repo without credentials.
 
 ```sh
 npm ci
@@ -29,7 +29,7 @@ npm test
 npm run check:vercel -- https://ly-ly-twilio-hackathon.vercel.app
 ```
 
-The smoke check expects `GET /api/healthz` to return 200 with configuration present (the current choice-recognition release has header `X-LyLy-Release: npc-choice-leda-20261224`) and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. The health header `X-LyLy-Speech-Timeout-Ms` reports the effective non-secret endpointing setting. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Server logs contain numeric `first_text`, `reply_ready` and `first_playback` timing events; distinguish the first neutral acknowledgment from the actual scene response. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
+The smoke check expects `GET /api/healthz` to return 200 with configuration present (production baseline reports `npc-welcome-leda-20261224`; this evaluation branch reports `npc-emotive-v4-20261224`, with `X-LyLy-TTS-Profile` and `X-LyLy-Emotive-TTS` distinguishing the active profile) and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. The health header `X-LyLy-Speech-Timeout-Ms` reports the effective non-secret endpointing setting. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Server logs contain numeric `first_text`, `reply_ready` and `first_playback` timing events; distinguish the first neutral acknowledgment from the actual scene response. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
 
 ## 3. Verify the existing Twilio connection
 
