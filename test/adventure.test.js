@@ -96,12 +96,12 @@ test('win/loss ending is earned, cannot silently continue and explicit replay cl
     if (ctx.world.step === 1) return proposal({ lose: ['silver_key'] });
     return proposal({ status: text.includes('trap') ? 'loss' : 'win', narration: pair('Mình đến đích.', 'We reach the destination.') });
   });
-  await a.start(); await a.say('story'); await a.say('1');
+  await a.start(); await a.say('Kể chuyện'); await a.say('1');
   assert.match(await a.say('1'), /Chiến thắng/);
-  assert.match(await a.say('continue'), /đã kết thúc/);
+  assert.match(await a.say('Kể tiếp'), /đã kết thúc/);
   await a.say('chơi lại');
   assert.match(await a.say('kiểm tra túi đồ'), /còn trống/);
-  await a.say('story'); await a.say('2'); assert.match(await a.say('trap'), /đã kết thúc/);
+  await a.say('Kể chuyện'); await a.say('2'); assert.match(await a.say('trap'), /đã kết thúc/);
   assert.equal(calls, 7);
   a.close();
 });
@@ -234,16 +234,18 @@ test('invalid or empty choices and duplicate inventory deltas fail closed', asyn
   a.close();
 });
 
-test('initial numbered choice uses the greeting as an optional prompt, not an installed story', async () => {
+test('open greeting has no preset story choices; a number before a generated scene asks for clarification', async () => {
   let observed;
   const a = harness(async (text, signal, ctx) => {
     observed = ctx;
     return proposal({ initial: arc('Làng mây','Tìm chiếc diều'), narration: pair('Một chiếc diều bay qua mây.', 'A kite flies through clouds.') });
   });
   await a.start();
-  assert.match(await a.say('the first one','en'), /Làng mây EN.*kite/);
-  assert.equal(observed.selectedChoice,1);
-  assert.match(observed.world.currentChoices[0].en,/magic door/);
+  assert.match(await a.say('the first one','en'), /Choose any theme/);
+  assert.equal(observed,undefined);
+  assert.match(await a.say('Invent a story about clouds','en'), /Làng mây EN.*kite/);
+  assert.equal(observed.selectedChoice,undefined);
+  assert.deepEqual(observed.world.currentChoices,[]);
   assert.equal(observed.world.step,0);
   a.close();
 });
@@ -309,4 +311,60 @@ test('interrupting the acknowledgment discards a late model scene without fake c
   assert.match(out.at(-1).token,/Mới/);
   assert.ok(!out.some(x=>String(x.token).includes('Cũ')));
   s.close();
+});
+
+test('Vietnamese adventure does not switch on unrelated question, ambiguous menu or numbered choice with wrong labels', async () => {
+  const contexts=[];
+  const a=harness(async (text,signal,ctx)=>{
+    contexts.push(ctx);
+    if (!ctx.world.step) return proposal({language:'en',initial:arc('Rừng xanh','Tìm đường về'),gain:[key]});
+    if (text==='Cho em hỏi ngoài chuyện một chút' || text==='menu') return {intent:'offtopic',language:'en'};
+    return proposal({language:'en',narration:pair('Mình bước tiếp bên dòng suối.','We walk beside the stream.')});
+  });
+  await a.start();
+  assert.match(await a.say('Kể chuyện phiêu lưu đi','en'),/Rừng xanh.*Quý khách chọn/);
+  assert.match(await a.say('Cho em hỏi ngoài chuyện một chút','en'),/Quý khách chọn.*đi trái/);
+  assert.match(await a.say('menu','en'),/Quý khách chọn.*đi trái/);
+  assert.match(await a.say('1','en'),/Mình bước tiếp.*Quý khách chọn/);
+  assert.equal(contexts.at(-1).world.step,1);
+  assert.deepEqual(contexts.at(-1).world.inventory.silver_key,key.label);
+  assert.equal(a.sent.filter(m=>m.type==='language').length,0);
+  assert.match(await a.say('Tell me what happens next','vi'),/We walk beside the stream.*Choose/);
+  assert.match(await a.say('Nhắc lại lựa chọn','en'),/Mình bước tiếp.*Quý khách chọn/);
+  assert.deepEqual(a.sent.filter(m=>m.type==='language').map(m=>m.ttsLanguage),['en-US','vi-VN']);
+  a.close();
+});
+
+test('mid-story unrelated questions, replay, hints and inventory preserve scene in either language', async () => {
+  const a=harness(async (text,signal,ctx)=>{
+    if(!ctx.world.step) return proposal({initial:arc('Thung lũng','Tìm đường'),gain:[key],language:'vi'});
+    return {intent:text.includes('mưa')?'offtopic':'smalltalk',language:'en'};
+  });
+  await a.start();
+  await a.say('Kể chuyện phép thuật','vi');
+  assert.match(await a.say('Bây giờ bên ngoài có mưa không?','en'),/Quý khách chọn/);
+  assert.match(await a.say('Kiểm tra túi đồ','en'),/chìa bạc/);
+  assert.match(await a.say('Gợi ý','en'),/Nghe kỹ phía bên phải/);
+  assert.match(await a.say('Nhắc lại lựa chọn','en'),/Mèo Ly Ly thấy ánh sáng.*đi trái/);
+  assert.match(await a.say('Cảm ơn em','en'),/có gì đâu/);
+  assert.equal(a.sent.filter(m=>m.type==='language').length,0);
+  a.close();
+});
+
+test('surprise request starts a fresh dynamic adventure and returning to a place is a freeform move, not an automatic ending', async () => {
+  const inputs=[];
+  const a=harness(async (text,signal,ctx)=>{
+    inputs.push({text,ctx:structuredClone(ctx)});
+    if (!ctx.world.step) return proposal({initial:arc('Tàu biển','Tìm kho báu'),narration:pair('Mình đứng trên boong tàu.','We stand on the ship deck.')});
+    return proposal({narration:pair('Mình quay về căn bếp trên tàu.','We return to the ship kitchen.')});
+  });
+  await a.start();
+  assert.match(await a.say('Em tự nghĩ một truyện bất ngờ đi'),/Tàu biển.*boong tàu/);
+  assert.deepEqual(inputs[0].ctx.world.currentChoices,[]);
+  assert.equal(inputs[0].ctx.world.title,undefined);
+  assert.equal(inputs[0].ctx.world.goal,undefined);
+  assert.match(await a.say('Trở về bếp'),/căn bếp trên tàu.*Quý khách chọn/);
+  assert.equal(inputs[1].text,'Trở về bếp');
+  assert.equal(inputs[1].ctx.world.step,1);
+  a.close();
 });

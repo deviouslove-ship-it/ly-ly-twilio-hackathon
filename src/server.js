@@ -8,13 +8,13 @@ import { createSession } from './session.js';
 
 const WEBHOOK = '/twilio/voice';
 const RELAY = '/twilio/relay';
-const GREETING = 'Xin chào quý khách, em là mèo Ly Ly! Hôm nay mình cùng phiêu lưu nhé. Mở cánh cửa phép thuật, theo mùi bánh mới nướng, hay khám phá một câu chuyện khác ạ?';
+const GREETING = 'Xin chào quý khách, em là mèo Ly Ly! Hôm nay mình kể chuyện gì nhỉ? Quý khách chọn chủ đề mình thích, hoặc để em tự nghĩ một câu chuyện mới nhé!';
 const DEFAULT_TTS_VOICE = 'vi-VN-Wavenet-A';
 const DEFAULT_SPEECH_TIMEOUT = '850';
 const SPEECH_HINTS = [
-  'Ly Ly', 'cánh cửa phép thuật', 'cánh cửa', 'mùi bánh mới nướng', 'bánh', 'đi tìm bánh',
+  'Ly Ly', 'kể chuyện', 'câu chuyện mới', 'nhân vật', 'bối cảnh', 'thể loại',
   'cái đầu tiên', 'cái thứ hai', 'khoan', 'dừng lại', 'kể tiếp', 'tạm biệt',
-  'magic door', 'câu chuyện mới', 'thám hiểm', 'trinh thám', 'nhắc lại lựa chọn', 'chọn số', 'chơi lại', 'gợi ý', 'túi đồ', 'the door', 'freshly baked bread', 'the bread', 'the first one', 'the second one',
+  'phiêu lưu', 'thám hiểm', 'trinh thám', 'nhắc lại lựa chọn', 'chọn số', 'chơi lại', 'gợi ý', 'túi đồ', 'tell a story', 'new adventure', 'the first one', 'the second one',
   'wait', 'stop', 'keep going', 'goodbye',
 ].join(', ');
 

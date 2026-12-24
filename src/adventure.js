@@ -3,8 +3,6 @@
 const NORMAL = value => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
   .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().replace(/\blyly\b/g, 'ly ly');
 const META = ['repeat', 'hint', 'inventory', 'help', 'restart', 'thanks', 'smalltalk', 'offtopic', 'unclear', 'abuse', 'goodbye', 'retreat'];
-const STARTER = [{ vi: 'mở cánh cửa phép thuật', en: 'open the magic door' },
-  { vi: 'theo mùi bánh mới nướng', en: 'follow the smell of freshly baked bread' }];
 const validId = id => typeof id === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(id);
 const fresh = () => ({ step: 0, status: 'ongoing', inventory: {}, events: [], offTopic: 0, scene: null });
 
@@ -16,8 +14,8 @@ function localAction(text, choices) {
     /^(?:2|two|second|the second one|cai thu hai|thu hai|so hai|hai)$/,
     /^(?:3|three|third|the third one|cai thu ba|thu ba|so ba|ba)$/,
   ].findIndex(re => re.test(t));
-  if (ordinal >= 0 && choices?.length) {
-    return choices[ordinal] ? { selectedChoice: ordinal + 1 } : { intent: 'unclear' };
+  if (ordinal >= 0) {
+    return choices?.[ordinal] ? { selectedChoice: ordinal + 1 } : { intent: 'unclear' };
   }
   const commands = {
     restart: /^(?:replay|start over|start again|play again|restart|choi lai|bat dau lai|ke lai tu dau)$/,
@@ -27,7 +25,7 @@ function localAction(text, choices) {
     help: /^(?:help|how do i play|lam sao choi|huong dan|choi the nao)$/,
     thanks: /^(?:thank you|thanks|cam on|cam on ly ly|cam on em|thank you ly ly)$/,
     goodbye: /^(?:(?:cam on(?: ly ly| em)?(?: nhieu)? )?(?:anh di day|toi di day|em di day|tam biet(?: ly ly| em)?(?: nhe| nha| a)?|chuc(?: ly ly| em| ban)? (?:ngu ngon|mot ngay tot lanh|mot ngay vui ve|vui ve))|(?:thanks|thank you)(?: ly ly)? (?:bye|goodbye|i have to go|see you(?: later)?)|bye|goodbye|see you|see you later|good night|have a nice day|have a lovely day|ket thuc|dung lai|cup may)$/,
-    retreat: /^(?:give up|retreat|leave the adventure|bo cuoc|quay ve|tro ve bep)$/,
+    retreat: /^(?:give up|leave the adventure|quit the adventure|bo cuoc|roi cuoc phieu luu|dung cuoc phieu luu)$/,
     smalltalk: /^(?:hi|hello|hey|xin chao|chao ly ly|ly ly oi)$/,
   };
   const intent = Object.keys(commands).find(id => commands[id].test(t));
@@ -102,8 +100,8 @@ function voiceText(text, lang) {
 
 function choicesText(w, lang) {
   if (!w.scene) return lang === 'en'
-    ? ' What story shall we explore? Pick the magic door, the smell of bread, or invent a different adventure.'
-    : ' Quý khách muốn khám phá chuyện gì? Mở cửa phép thuật, theo mùi bánh, hoặc nghĩ ra một chuyến phiêu lưu khác nhé.';
+    ? ' What kind of story shall we explore? Choose any theme, or let me surprise you with something new.'
+    : ' Quý khách muốn nghe chuyện gì? Mình chọn một chủ đề bất kỳ, hoặc để em nghĩ truyện mới nhé.';
   if (w.status !== 'ongoing') return lang === 'en' ? ' Shall we play a new story or say goodbye?' : ' Mình chơi một truyện mới hay tạm biệt nhé?';
   return (lang === 'en' ? ' Choose: ' : ' Quý khách chọn: ') + w.scene.choices.map((c, i) => (i + 1) + '. ' + voiceText(c[lang], lang)).join('; ') +
     (lang === 'en' ? '. Or tell me your own idea.' : '. Hoặc quý khách có thể nghĩ cách khác.');
@@ -117,7 +115,7 @@ function inventoryText(w, lang) {
 
 function stateContext(w) {
   return { step: w.step, status: w.status, title: w.title, goal: w.goal, location: w.scene?.location,
-    currentChoices: w.scene?.choices ?? STARTER, lastNarration: w.scene?.narration, inventory: w.inventory, events: w.events };
+    currentChoices: w.scene?.choices ?? [], lastNarration: w.scene?.narration, inventory: w.inventory, events: w.events };
 }
 
 // The interpreter can generate an unbounded variety of stories, genres and
@@ -126,7 +124,7 @@ export function createAdventureResponder({ interpret }) {
   let w = fresh();
   return async function* respond(history, signal, initialLanguage, selectLanguage) {
     const raw = history.at(-1)?.text ?? '';
-    const local = localAction(raw, w.scene?.choices ?? STARTER);
+    const local = localAction(raw, w.scene?.choices ?? []);
     let intent = local.intent, proposal, selected = initialLanguage;
     if (!intent) {
       // After an ending, do not permit an accidental hidden continuation.

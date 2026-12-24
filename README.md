@@ -1,6 +1,6 @@
 # Call Ly Ly | Voice-First NPC
 
-Call **[+1 447-221-4879](tel:+14472214879)** to meet Ly Ly, a mischievous storytelling cat who improvises interactive fiction. Start with the magic door or a loaf of bread, or choose an entirely different setting, genre or action. Speak Vietnamese or English, switch languages mid-story, solve challenges, collect items, and reach different endings. All you need is a phone.
+Call **[+1 447-221-4879](tel:+14472214879)** to meet Ly Ly, a mischievous storytelling cat who improvises interactive fiction. Choose any setting, genre, character or action, or ask Ly Ly to invent an entirely new story. The opening contains no predefined story choices. Speak Vietnamese or English, switch languages mid-story, solve challenges, collect items, and reach different endings. All you need is a phone.
 
 Twilio Programmable Voice connects the phone to Conversation Relay. The Node.js WebSocket server receives Gemini's structured scene proposals over a stream, validates them, and sends only the selected language's spoken narrative and choices to Twilio. Both entry points validate Twilio signatures. Each call tracks its own title, goal, location, events, inventory, options and ending. No fixed story graph or answer bank is installed. The app saves no recordings or transcripts and does not promise continuity across new connections. Twilio, Deepgram and Google process the conversation. Please avoid sensitive information.
 

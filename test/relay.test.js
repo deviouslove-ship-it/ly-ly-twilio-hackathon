@@ -20,7 +20,7 @@ async function startCall(session, output) {
   const greeting = output.shift();
   assert.equal(greeting.type, 'text');
   assert.equal(greeting.lang, 'en-US');
-  assert.match(greeting.token, /Hi.*magic door.*freshly baked bread.*English or Vietnamese/);
+  assert.match(greeting.token, /Hi.*any theme.*new adventure.*English or Vietnamese/);
   assert.equal(greeting.interruptible, true);
   assert.equal(greeting.last, true);
 }
@@ -52,7 +52,7 @@ test('starts in English on the first prompt, switches only TTS and keeps the hea
   ]);
 });
 
-test('prefers clear transcript language over inaccurate STT tags while using tags for ambiguous input', async () => {
+test('prefers clear transcript language over inaccurate STT tags; ambiguous backchannels keep the current language', async () => {
   const output = [], languages = [];
   const s = createSession({ send: m => output.push(m), async *respond(history, signal, language) {
     languages.push(language);
@@ -64,7 +64,8 @@ test('prefers clear transcript language over inaccurate STT tags while using tag
   await s.onMessage({ ...prompt('The door'), lang: 'vi' });
   await s.onMessage({ ...prompt('OK'), lang: 'en-US' });
   await s.onMessage({ ...prompt('OK'), lang: 'vi-VN' });
-  assert.deepEqual(languages, ['vi-VN', 'vi-VN', 'en-US', 'en-US', 'vi-VN']);
+  await s.onMessage({ ...prompt('Mở cánh cửa'), lang: 'en-US' });
+  assert.deepEqual(languages, ['vi-VN', 'vi-VN', 'en-US', 'en-US', 'en-US', 'vi-VN']);
   assert.deepEqual(output.filter(m => m.type === 'language'), [
     { type: 'language', ttsLanguage: 'en-US' },
     { type: 'language', ttsLanguage: 'vi-VN' },
@@ -263,9 +264,9 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   assert.match(relayTag, /ttsLanguage="vi-VN"/);
   assert.match(relayTag, /ttsProvider="Google"/);
   assert.match(relayTag, /voice="vi-VN-Wavenet-A"/);
-  assert.match(relayTag, /hints="[^"]*cánh cửa phép thuật[^"]*bánh[^"]*the door[^"]*the bread/);
+  assert.match(relayTag, /hints="[^"]*kể chuyện[^"]*lựa chọn[^"]*tell a story/);
   assert.doesNotMatch(relayTag, /\slanguage=/);
-  assert.match(twiml, /welcomeGreeting="Xin chào quý khách[^"]*cánh cửa phép thuật[^"]*mùi bánh mới nướng/);
+  assert.match(twiml, /welcomeGreeting="Xin chào quý khách[^"]*chủ đề[^"]*câu chuyện mới/);
   assert.match(twiml, /welcomeGreetingInterruptible="speech"/);
   assert.match(twiml, /interruptible="speech"/);
   const languages = twiml.match(/<Language\s[^>]+>/g);
@@ -310,7 +311,7 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   ws.send(JSON.stringify(setup));
   const english = JSON.parse((await welcome)[0]);
   assert.equal(english.lang, 'en-US');
-  assert.match(english.token, /magic door.*bread/);
+  assert.match(english.token, /any theme.*new adventure/);
   assert.equal(english.interruptible, true);
   const result = once(ws, 'message');
   ws.send(JSON.stringify({ ...prompt('tìm bánh'), lang: 'vi' }));

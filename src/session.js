@@ -1,4 +1,5 @@
-const ENGLISH_GREETING = 'Hi, I’m Ly Ly! Open the magic door, follow the smell of freshly baked bread, or invent another story. Choose in English or Vietnamese.';
+import { resolveCallerLanguage } from './language.js';
+const ENGLISH_GREETING = 'Hi, I’m Ly Ly! What kind of story shall we tell today? Pick any theme you like, or let me invent a new adventure. Speak English or Vietnamese.';
 const MESSAGES = {
   'vi-VN': {
     fallback: 'Em nghe chưa rõ lắm. Quý khách thử nói lại giúp em nhé.',
@@ -18,30 +19,6 @@ const MESSAGES = {
   },
 };
 const STOP = /^(?:(?:thôi|chào|ơi|ly ly(?: ơi)?)[,\s]+)*(?:tạm biệt|kết thúc(?: cuộc gọi)?|cúp máy|goodbye|bye|see you later|good night|chúc ngủ ngon|chúc ly ly ngủ ngon)(?:[,\s]+(?:em|ly ly|nhé|nha|ạ|đi|bye)){0,3}[.!?\s]*$/iu;
-
-function transcriptLanguage(text) {
-  if (/^[\s\d+().:h-]+$/iu.test(text)) return undefined;
-  const words = text.toLowerCase().normalize('NFC').match(/\p{L}+/gu) ?? [];
-  const vi = words.filter(word => /[đ\p{M}]/u.test(word.normalize('NFD')) ||
-    /^(canh|cua|banh|minh|khoan|tiep|chuyen|dau|thu|xin|chao|di|hay|em|toi|ke|chon|mo|tim|con|cho|nhe)$/.test(word));
-  const en = words.filter(word =>
-    /^(the|door|bread|first|second|please|english|let|i|we|you|yes|no|wait|what|hello|hi|go|open|tell|story|keep|going|thanks|goodbye|bye|moon|sun|help|hint|repeat|restart|share|make|me|want|win|lose|change|with|instead|over|have)$/.test(word));
-  if (vi.length && !en.length) return 'vi-VN';
-  if (en.length && !vi.length) return 'en-US';
-  if (vi.length >= en.length + 2) return 'vi-VN';
-  if (en.length >= vi.length + 2) return 'en-US';
-}
-function callerLanguage(text, lang, current) {
-  if (/^[\s\d+().:h-]+$/iu.test(text)) return current;
-  const clear = transcriptLanguage(text);
-  if (clear) return clear;
-  if (typeof lang === 'string') {
-    const primary = lang.toLowerCase().split('-')[0];
-    if (primary === 'en') return 'en-US';
-    if (primary === 'vi') return 'vi-VN';
-  }
-  return current;
-}
 
 function cleanSpokenChunk(part) {
   return part.replace(/[*_`#]+/g, '');
@@ -173,12 +150,10 @@ export function createSession({ send, respond, maxTurns = 18, turnMs = 9000, idl
     callerSpeaking = false;
     clearWait();
     if (active) interrupt();
-    let next = callerLanguage(text, message.lang, language);
-    const selectLanguage = detected => {
-      const clear = transcriptLanguage(text);
-      if (clear) next = clear;
-      else if (detected === 'vi') next = 'vi-VN';
-      else if (detected === 'en') next = 'en-US';
+    const previousLanguage = language, firstTurn = turns === 0;
+    let next = resolveCallerLanguage(text, previousLanguage, message.lang, undefined, false, firstTurn);
+    const selectLanguage = (detected, nameOnly = false) => {
+      next = resolveCallerLanguage(text, previousLanguage, message.lang, detected, nameOnly, firstTurn);
       return next;
     };
     const useVoice = () => {
