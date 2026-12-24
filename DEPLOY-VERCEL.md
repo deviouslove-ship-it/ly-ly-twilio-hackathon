@@ -1,6 +1,6 @@
 # Deploy the contest version on Vercel
 
-The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hackathon) deploys `main` to [production](https://ly-ly-twilio-hackathon.vercel.app). Keep the existing project, domain and incoming webhook for the bilingual demo. Vietnamese and English share the same Twilio connection and structured Gemini scene stream. No database or additional secret is required. No additional credentials are required.
+The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hackathon) deploys `main` to [production](https://ly-ly-twilio-hackathon.vercel.app). Keep the existing project, domain and incoming webhook for the bilingual demo. Vietnamese and English share the same Twilio connection and structured Gemini scene stream. No database or additional service credentials are required beyond the Twilio and Gemini settings below.
 
 ## 1. Prepare the project
 
@@ -14,7 +14,8 @@ The [contest repository](https://github.com/deviouslove-ship-it/ly-ly-twilio-hac
 | `GEMINI_API_KEY` | A separate Gemini key for the demo; set budget controls separately from the home project. |
 | `GEMINI_MODEL` | Optional; defaults to `gemini-3.5-flash-lite`. Change only after checking model access and streaming compatibility. |
 | `TTS_VOICE_PROFILE` | Default `leda`: `vi-VN-Chirp3-HD-Leda`, `en-US-Chirp3-HD-Leda`. Set `legacy` to roll back WaveNet; use `custom` to activate optional `TTS_VOICE` and `TTS_EN_VOICE`. |
-| `SPEECH_TIMEOUT_MS` | Optional end-of-speech timeout for both languages. Defaults to 1000 ms. Accepts 600–5000 or `auto`. |
+| `SPEECH_TIMEOUT_MS` | Optional end-of-speech timeout for both languages. Defaults to 1500 ms. Accepts 600–5000 or `auto`; with turn detection enabled, numeric values are floored at 1200 ms. |
+| `STT_TURN_DETECTION` | Optional; defaults to `true`. Enables audio-based end-of-turn detection with 500 ms minimum silence. Set `false` only to use the conventional configured timeout. |
 | `MAX_CALL_SECONDS` | Optional; defaults to 180. The Vercel adapter accepts 30–210; the relay Function gets 240 seconds including cleanup. |
 | `MAX_CONCURRENT_CALLS`, `MAX_TURNS` | Optional; defaults are 3 concurrent sockets per instance and 18 user turns per call. These are not billing limits. |
 
@@ -28,7 +29,7 @@ npm test
 npm run check:vercel -- https://ly-ly-twilio-hackathon.vercel.app
 ```
 
-The smoke check expects `GET /api/healthz` to return 200 with configuration present (the open-story release has header `X-LyLy-Release: npc-fast-polite-20261224`) and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. The health header `X-LyLy-Speech-Timeout-Ms` reports the effective non-secret endpointing setting. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Server logs contain numeric `first_text`, `reply_ready` and `first_playback` timing events; distinguish the first neutral acknowledgment from the actual scene response. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
+The smoke check expects `GET /api/healthz` to return 200 with configuration present (the current choice-recognition release has header `X-LyLy-Release: npc-choice-leda-20261224`) and **unsigned** `POST /api/twilio/voice` and unsigned `wss://HOST/api/twilio/relay` upgrades to return 403. The health header `X-LyLy-Speech-Timeout-Ms` reports the effective non-secret endpointing setting. This verifies the deployed endpoints and rejection behavior, not a successful signed Twilio call. Server logs contain numeric `first_text`, `reply_ready` and `first_playback` timing events; distinguish the first neutral acknowledgment from the actual scene response. Confirm the production alias is reachable from outside your Vercel account; a generated preview URL may be behind [Deployment Protection](https://vercel.com/docs/deployment-protection). Keep signature validation enabled on both Twilio routes. Do not send real family data to the demo.
 
 ## 3. Verify the existing Twilio connection
 
@@ -44,7 +45,7 @@ Verify this provider combination with a live call. [Twilio's automatic detection
 
 - Call from an outside phone number that was **not** verified in the Twilio account. Twilio trial [can block inbound calls from unverified numbers](https://www.twilio.com/docs/api/errors/21264). A test from the owner's own verified number is not enough.
 - Listen for the Vietnamese greeting followed by the English invitation. Try interrupting each part on separate calls.
-- Start in English with a genre request (for example, a detective mystery). Check that the next scene and options are English. Ask “Nhắc lại” and check the same scene in Vietnamese. Say a numbered or creative action; it must follow the current world, not reset it.
+- Start in English with a genre request (for example, a detective mystery). Check that the next scene and options are English. Ask “Nhắc lại” and check the same scene in Vietnamese. Only after the choices are spoken, say a natural number selection such as “Anh chọn 1” or “Anh chọn số một”. Verify the next scene follows that actual option, not merely that the number was understood. Try an out-of-range number and a creative action; the story must not reset or silently select a different option.
 - Interrupt an in-progress answer, change your mind, request a hint or inventory. Try a wrong STT language tag in local tests and a clear language switch on the phone. Ask an unrelated question and verify the conversation returns to the story.
 - Say “Thank you” on its own; the call continues. Then say “Good night” or “Cảm ơn, anh đi đây”; listen for the farewell before disconnect. On a separate call, wait in silence for a single check-in and graceful closing.
 - Redial and request an unrelated genre. Inspect whether the story state starts fresh and the new generated plot differs. A fresh connection starts a new story; no caller data are stored.
