@@ -8,7 +8,7 @@ Twilio Programmable Voice connects the phone to Conversation Relay. The Node.js 
 
 You can start in English or Vietnamese, even during the greeting. The call requests [Deepgram Nova-3 multilingual recognition](https://developers.deepgram.com/changelog/2026/10/23) through Twilio with `speechModel="nova-3-general"` and `transcriptionLanguage="multi"`. Recognition stays multilingual from the first utterance through the end of the call.
 
-The greeting starts in Vietnamese. The English invitation uses a separate text message tagged with `lang="en-US"`. Both parts allow interruptions. Google reads each reply using one of two voices.
+The greeting starts in Vietnamese, welcoming listeners to Ly Ly’s world of adventure and inviting them to choose the story’s world. The English invitation uses a separate text message tagged with `lang="en-US"`. Both parts allow interruptions. Google reads each reply using one of two voices.
 
 | Detected language | Reply language | Default Google voice |
 | --- | --- | --- |

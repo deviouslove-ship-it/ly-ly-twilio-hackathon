@@ -1,5 +1,5 @@
 import { resolveCallerLanguage } from './language.js';
-const ENGLISH_GREETING = 'Hi, I’m Ly Ly! What kind of story shall we tell today? Pick any theme you like, or let me invent a new adventure. Speak English or Vietnamese.';
+const ENGLISH_GREETING = 'Hi, welcome to Ly Ly’s world of adventure! I’m Ly Ly, your storytelling companion. Pick any theme, or let me invent a new adventure. Speak English or Vietnamese.';
 const MESSAGES = {
   'vi-VN': {
     fallback: 'Em nghe chưa rõ lắm. Quý khách thử nói lại giúp em nhé.',

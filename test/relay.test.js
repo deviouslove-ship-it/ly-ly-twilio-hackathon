@@ -20,7 +20,7 @@ async function startCall(session, output) {
   const greeting = output.shift();
   assert.equal(greeting.type, 'text');
   assert.equal(greeting.lang, 'en-US');
-  assert.match(greeting.token, /Hi.*any theme.*new adventure.*English or Vietnamese/);
+  assert.equal(greeting.token, 'Hi, welcome to Ly Ly’s world of adventure! I’m Ly Ly, your storytelling companion. Pick any theme, or let me invent a new adventure. Speak English or Vietnamese.');
   assert.equal(greeting.interruptible, true);
   assert.equal(greeting.last, true);
 }
@@ -266,7 +266,7 @@ test((vercel ? 'Vercel' : 'local') + ' HTTP to WebSocket: verifies both signatur
   assert.match(relayTag, /voice="vi-VN-Chirp3-HD-Leda"/);
   assert.match(relayTag, /hints="[^"]*kể chuyện[^"]*lựa chọn[^"]*tell a story/);
   assert.doesNotMatch(relayTag, /\slanguage=/);
-  assert.match(twiml, /welcomeGreeting="Xin chào quý khách[^"]*chủ đề[^"]*câu chuyện mới/);
+  assert.ok(twiml.includes('welcomeGreeting="Xin chào quý thính giả! Chào mừng đến với thế giới phiêu lưu của Mèo Ly Ly. Em là Ly Ly, người bạn đồng hành cùng quý khách trong những câu chuyện kỳ thú. Hôm nay, mình sẽ bước vào thế giới nào đây ạ?"'));
   assert.match(twiml, /welcomeGreetingInterruptible="speech"/);
   assert.match(twiml, /interruptible="speech"/);
   const languages = twiml.match(/<Language\s[^>]+>/g);

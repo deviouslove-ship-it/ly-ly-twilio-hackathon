@@ -10,7 +10,7 @@ import { voiceSettings, DEFAULT_TTS_VOICE, DEFAULT_ENGLISH_VOICE } from './voice
 
 const WEBHOOK = '/twilio/voice';
 const RELAY = '/twilio/relay';
-const GREETING = 'Xin chào quý khách, em là mèo Ly Ly! Hôm nay mình kể chuyện gì nhỉ? Quý khách chọn chủ đề mình thích, hoặc để em tự nghĩ một câu chuyện mới nhé!';
+const GREETING = 'Xin chào quý thính giả! Chào mừng đến với thế giới phiêu lưu của Mèo Ly Ly. Em là Ly Ly, người bạn đồng hành cùng quý khách trong những câu chuyện kỳ thú. Hôm nay, mình sẽ bước vào thế giới nào đây ạ?';
 const SPEECH_HINTS = [
   'Ly Ly', 'kể chuyện', 'câu chuyện mới', 'nhân vật', 'bối cảnh', 'thể loại',
   'cái đầu tiên', 'cái thứ hai', 'khoan', 'dừng lại', 'kể tiếp', 'tạm biệt',
