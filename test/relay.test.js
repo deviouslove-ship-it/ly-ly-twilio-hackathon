@@ -342,6 +342,9 @@ test('uses the streaming Gemini endpoint and keeps API key out of the URL', asyn
   assert.equal(payload.contents[0].parts[0].text, 'chào');
   assert.match(payload.systemInstruction.parts[0].text, /UNIQUE interactive fictional adventure/);
   assert.match(payload.systemInstruction.parts[0].text, /caller may choose any fiction genre/);
+  assert.match(payload.systemInstruction.parts[0].text, /cheerful, caring live storyteller/);
+  assert.match(payload.systemInstruction.parts[0].text, /avoid stacking courtesy words/);
+  assert.match(payload.systemInstruction.parts[0].text, /Do not add facts or change the world/);
   assert.equal(payload.generationConfig.responseMimeType, 'application/json');
   await Array.fromAsync(generate([{ role: 'user', text: 'the first one' }], abort.signal, 'en-US'));
   assert.match(JSON.parse(request.options.body).systemInstruction.parts[0].text, /actual language vi or en/);

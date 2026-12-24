@@ -176,9 +176,9 @@ export function createAdventureResponder({ interpret }) {
       if (intent !== 'unclear') w.offTopic++;
       if (w.offTopic >= 3) { yield { goodbye: true }; return; }
       const reply = intent === 'unclear'
-        ? say('Râu mèo em chưa nghe rõ, quý khách thử nói lại nhé ạ.', 'My whiskers missed that. Could you say it again?')
+        ? say('Hình như em chưa nghe rõ. Quý khách nói lại giúp em nhé.', 'My whiskers missed that. Could you say it again?')
         : intent === 'abuse'
-          ? say('Em mong quý khách giữ cuộc trò chuyện lịch sự nhé ạ.', 'Let’s keep our adventure friendly.')
+          ? say('Quý khách ơi, mình nói chuyện lịch sự với nhau nhé.', 'Let’s keep our adventure friendly.')
           : intent === 'smalltalk'
             ? say('Meo! Em rất vui được trò chuyện với quý khách.', 'Meow! I’m happy to chat with you.')
             : say('Em sẽ giữ vai mèo Ly Ly, mình quay lại câu chuyện nhé.', 'I am Ly Ly the storytelling cat. Let’s return to our story.');
@@ -186,7 +186,7 @@ export function createAdventureResponder({ interpret }) {
       return;
     }
     w.offTopic = 0;
-    if (intent === 'thanks') { yield prompt(say('Meo, có gì đâu! Em rất vui được chơi cùng quý khách.', 'Meow, you are welcome! I’m happy to play with you.')); return; }
+    if (intent === 'thanks') { yield prompt(say('Meo, có gì đâu! Em cũng vui lắm khi được chơi cùng quý khách!', 'Meow, you are welcome! I’m happy to play with you.')); return; }
     if (intent === 'inventory') { yield prompt(inventoryText(w, lang)); return; }
     if (intent === 'hint') {
       yield prompt(w.scene?.hint?.[lang] ? voiceText(w.scene.hint[lang], lang) : say('Quý khách có thể chọn thể loại, nhân vật hoặc bối cảnh yêu thích.', 'You can choose your favourite genre, characters, or setting.')); return;

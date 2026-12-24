@@ -8,7 +8,7 @@ import { createSession } from './session.js';
 
 const WEBHOOK = '/twilio/voice';
 const RELAY = '/twilio/relay';
-const GREETING = 'Xin chào quý khách, em là mèo Ly Ly! Quý khách muốn mở cánh cửa phép thuật, theo mùi bánh mới nướng, hoặc chọn câu chuyện khác nhé?';
+const GREETING = 'Xin chào quý khách, em là mèo Ly Ly! Hôm nay mình cùng phiêu lưu nhé. Mở cánh cửa phép thuật, theo mùi bánh mới nướng, hay khám phá một câu chuyện khác ạ?';
 const DEFAULT_TTS_VOICE = 'vi-VN-Wavenet-A';
 const DEFAULT_SPEECH_TIMEOUT = '850';
 const SPEECH_HINTS = [

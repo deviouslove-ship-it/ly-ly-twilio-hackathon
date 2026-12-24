@@ -1,12 +1,12 @@
 const ENGLISH_GREETING = 'Hi, I’m Ly Ly! Open the magic door, follow the smell of freshly baked bread, or invent another story. Choose in English or Vietnamese.';
 const MESSAGES = {
   'vi-VN': {
-    fallback: 'Dạ, em chưa nghe rõ. Quý khách thử nói lại giúp em nhé ạ.',
-    wait: 'Dạ, để em nghĩ một chút ạ. ',
+    fallback: 'Em nghe chưa rõ lắm. Quý khách thử nói lại giúp em nhé.',
+    wait: 'Meo, để em nghĩ xem nào. ',
     pause: ' Em xin dừng đoạn này ở đây nhé.',
     goodbye: 'Hết giờ kể chuyện rồi ạ, em hẹn gặp lại quý khách!',
-    farewell: 'Meo! Cảm ơn quý khách đã cùng em phiêu lưu. Em chúc quý khách một ngày vui, hẹn gặp lại nhé ạ!',
-    reminder: 'Quý khách còn ở đó không ạ? Em chờ quý khách tiếp tục hay mình tạm nghỉ nhé?',
+    farewell: 'Meo! Cảm ơn quý khách đã cùng em phiêu lưu. Em chúc quý khách một ngày thật vui, hẹn gặp lại nhé!',
+    reminder: 'Quý khách còn nghe em không? Mình phiêu lưu tiếp hay nghỉ một chút nhé?',
   },
   'en-US': {
     fallback: 'My whiskers missed that. Could you say it again?',
