@@ -19,7 +19,7 @@ The server reads [Twilio's `prompt.lang` field](https://www.twilio.com/docs/voic
 
 ### Emotion-aware storytelling with the original Google Leda voice
 
-The production phone number keeps the **Google Chirp3-HD Leda** speaker. Callers can request gentle, joyful, sad, suspenseful, calm, excited, slower, faster or natural storytelling. Ly Ly adapts the wording, rhythm and punctuation; a style-only instruction preserves the story state. If the caller asks to retell a scene in a different mood, Ly Ly can rephrase the existing passage without advancing the plot. A mood persists until the caller changes it.
+The production phone number keeps the **Google Chirp3-HD Leda** speaker. Ly Ly automatically acts out each scene in the mood the story warrants, adapts character dialogue and emotional progression, and retains the generated world and listener agency. Natural mode is automatic scene-sensitive storytelling, not a fixed tone. Callers can still override the delivery: gentle, joyful, sad, suspenseful, calm, excited, slower, faster or natural storytelling. Ly Ly adapts the wording, rhythm and punctuation; a style-only instruction preserves the story state. If the caller asks to retell a scene in a different mood, Ly Ly can rephrase the existing passage without advancing the plot. An explicit caller delivery preference persists until the caller changes it; scene mood is independently reassessed on every advance.
 
 Leda is not a guaranteed emotional-voice controller: literal whispering, precise pitch, volume and pacing are not claimed. The Google path receives plain text, not ElevenLabs audio tags or unverified SSML.
 

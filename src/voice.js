@@ -5,6 +5,8 @@ export const DEFAULT_ENGLISH_VOICE = 'en-US-Chirp3-HD-Leda';
 // Twilio's published vi-VN ElevenLabs default; use the same speaker for English.
 export const DEFAULT_EMOTIVE_VOICE = 'foH7s9fX31wFFH2yqrFa-v4';
 export const DELIVERY_STYLES = Object.freeze(['natural','whisper','happy','sad','suspense','calm','excited','slow','fast']);
+export const SCENE_MOODS = Object.freeze(['natural','calm','happy','sad','suspense','excited','whisper']);
+export function isSceneMood(value) { return SCENE_MOODS.includes(value); }
 const TAGS = Object.freeze({ whisper:'whispering', happy:'cheerful', sad:'sad', suspense:'suspenseful', calm:'calm', excited:'excited', slow:'slowly', fast:'briskly' });
 
 // Deliberately explicit opt-in command: never infer consent to switch a live

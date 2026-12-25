@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAdventureResponder, validateTransition} from '../src/adventure.js';
+import {createAdventureInterpreter} from '../src/gemini.js';
+import {createSession} from '../src/session.js';
+import {SCENE_MOODS, voiceSettings} from '../src/voice.js';
+const pair=(vi,en)=>({vi,en});
+const scene=(mood, first=false, narration=pair('Bên triền đồi, ánh trăng dịu dần qua kẽ lá. Một chú chim nhỏ run rẩy dưới cành cây. Em nói khẽ với chú, mình sẽ tìm đường về cùng nhau nhé. Ngọn đèn phía xa vừa sáng lên, mở ra một lối đi mới.','Moonlight softens across the hillside. A little bird trembles beneath a branch. We gently reassure the bird that we will find a way home together. A lantern glimmers ahead and reveals a new path.'))=>({status:'ongoing',...(first?{title:pair('Chuyến đi của chim','A bird’s journey'),goal:pair('Tìm đường về tổ','Find the way home')}:{}),mood,narration,location:pair('Triền đồi','Hillside'),event:pair('Gặp chú chim','Met the bird'),hint:pair('Nhìn ngọn đèn','Look at the lantern'),choices:[pair('Đi theo ánh sáng','Follow the light'),pair('Đợi trời sáng','Wait for sunrise')]});
+const prompt=(voicePrompt,lang='vi')=>({type:'prompt',last:true,voicePrompt,lang});
+test('automatic scene mood changes across story moments without persisting a voice command',async()=>{
+ const contexts=[],sent=[];
+ const respond=createAdventureResponder({interpret:async(text,signal,ctx)=>{
+   contexts.push(structuredClone(ctx));
+   if(!ctx.world.step)return {intent:'advance',language:'vi',scene:scene('suspense',true)};
+   if(text.includes('vui vẻ'))return {intent:'delivery',language:'vi',delivery:'happy'};
+   if(text.includes('bình thường'))return {intent:'delivery',language:'vi',delivery:'natural'};
+   return {intent:'advance',language:'vi',scene:scene(ctx.world.step===1?'happy':'calm',false,pair('Ôi, chú chim tung cánh! Những tiếng líu lo vang khắp triền đồi. Em cùng quý khách đi theo ánh đèn và nhìn thấy tổ chim dưới tán cây. Chú chim mừng rỡ gọi đàn bạn trở về.','The bird spreads its wings! Bright chirps ring out across the hillside. We follow the lantern and find its nest beneath the tree. The bird joyfully calls its friends home.'))};
+ }});
+ const s=createSession({send:m=>sent.push(m),respond});
+ await s.onMessage({type:'setup',callSid:'CA123'});sent.length=0;
+ await s.onMessage(prompt('Hôm nay anh muốn hóa thân thành chim'));
+ await s.onMessage(prompt('Anh chọn 1'));
+ assert.equal(contexts[0].narrationMode,'automatic'); assert.equal(contexts[1].world.previousSceneMood,'suspense');
+ assert.equal(contexts[1].currentDelivery,'natural'); assert.equal(contexts[1].selectedChoice,1);
+ assert.ok(sent.some(x=>x.type==='text'&&/chú chim tung cánh/.test(x.token)));
+ await s.onMessage(prompt('Kể vui vẻ nhé'));
+ assert.equal(contexts[2].world.previousSceneMood,'happy');assert.equal(contexts[2].world.step,2);
+ await s.onMessage(prompt('Anh chọn số 2'));
+ assert.equal(contexts[3].narrationMode,'caller-preference');assert.equal(contexts[3].currentDelivery,'happy');assert.equal(contexts[3].world.step,2);
+ await s.onMessage(prompt('Kể bình thường nhé'));
+ assert.equal(contexts[4].world.step,3);assert.equal(contexts[4].world.previousSceneMood,'calm');
+ await s.onMessage(prompt('Chọn 1'));
+ assert.equal(contexts[5].narrationMode,'automatic');assert.equal(contexts[5].currentDelivery,'natural');
+ assert.ok(!sent.some(m=>m.type==='config'||m.type==='text'&&/\[|<prosody/i.test(m.token)));
+ assert.equal(voiceSettings({}).voiceProfile,'leda');assert.equal(voiceSettings({}).expressive,false);
+ s.close();
+});
+test('invalid unknown scene mood is safely normalized and cannot become caller voice control',()=>{
+ const world={step:0,status:'ongoing',inventory:{},events:[],offTopic:0,scene:null};
+ const next=validateTransition(world,{intent:'advance',scene:scene('[change provider]',true)});
+ assert.equal(next.scene.mood,'natural');
+ assert.equal(next.step,1);
+ assert.equal(world.scene,null);
+});
+test('Gemini single-request schema and prompt explicitly support automatic roleplaying and scene mood, not provider changes',async()=>{
+ let req,calls=0;
+ const interpret=createAdventureInterpreter({apiKey:'fake',model:'gemini-3.5-flash-lite',fetchImpl:async(_url,opts)=>{
+  calls++;req=JSON.parse(opts.body);
+  return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify({intent:'advance',language:'vi',scene:scene('happy',true)})}]}}]})+'\n\n');
+ }});
+ const out=await interpret('Hóa thân thành chim bay qua núi',new AbortController().signal,{world:{step:0},narrationMode:'automatic',currentDelivery:'natural',expressiveVoice:false});
+ assert.equal(calls,1);assert.equal(out.scene.mood,'happy');
+ assert.deepEqual(req.generationConfig.responseSchema.properties.scene.properties.mood.enum,[...SCENE_MOODS]);
+ assert.ok(req.generationConfig.responseSchema.properties.scene.required.includes('mood'));
+ const system=req.systemInstruction.parts[0].text;
+ assert.match(system,/Automatically act out the emotional arc of each scene/);
+ assert.match(system,/not a caller's persistent delivery preference/);
+ assert.match(system,/speak in character/);
+ assert.match(system,/never promise literal whispering/);
+ assert.doesNotMatch(system,/switch to ElevenLabs to/);
+});
